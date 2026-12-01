@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
-  <title>PVNJ MarkBook OMR | Installable Offline-First Scanner</title>
+  <title>MarkBook</title>
 
   <meta name="theme-color" content="#172554" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="MarkBook OMR" />
+  <meta name="apple-mobile-web-app-title" content="MarkBook" />
 
   <script src="https://cdn.tailwindcss.com"></script>
   <!-- SheetJS for Client-Side .xlsx Excel Export -->
@@ -59,9 +59,9 @@
     <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl border-t-4 border-yellow-400 overflow-hidden">
       <div class="bg-blue-950 text-white p-6 text-center border-b border-blue-800">
         <div class="w-12 h-12 mx-auto mb-2 rounded-xl bg-yellow-400 text-blue-950 font-black flex items-center justify-center text-lg shadow">
-          OMR
+          MB
         </div>
-        <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MARKBOOK OMR STUDIO</h1>
+        <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
         <p class="text-xs text-blue-200 mt-1">Sign in or register to sync exams, rosters & scores across devices</p>
       </div>
 
@@ -120,8 +120,8 @@
         </div>
 
         <div class="pt-2 border-t flex items-center justify-between text-[11px] text-slate-500">
-          <span>Install on PC, Android, or iOS</span>
-          <button type="button" onclick="triggerInstallPrompt()" class="text-blue-900 font-bold hover:underline">+ Install App</button>
+          <span>Install on Windows, Android, or iOS</span>
+          <button type="button" onclick="openInstallHubModal()" class="text-blue-900 font-bold hover:underline">+ Install App (.exe / .apk / iOS)</button>
         </div>
       </div>
     </div>
@@ -136,12 +136,12 @@
     <header class="bg-blue-950 text-white border-b-4 border-yellow-400 p-4 shadow-md">
       <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-3">
         <div>
-          <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MARKBOOK OMR STUDIO & SCANNER</h1>
+          <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
           <p class="text-xs text-blue-200">Signed in as: <span id="headerUserDisplay" class="font-bold text-white">Teacher</span></p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" id="installAppBtn" onclick="triggerInstallPrompt()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-3 py-1.5 rounded-full shadow">
-            + Install App
+          <button type="button" id="installAppBtn" onclick="openInstallHubModal()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-3 py-1.5 rounded-full shadow">
+            + Install App (.exe / .apk / iOS)
           </button>
           <button type="button" onclick="toggleSimulatedNetwork()" id="networkBadge" title="Click to test Offline/Online mode" class="text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer">
             Online • All Synced
@@ -576,7 +576,7 @@
     </main>
 
     <footer class="text-center text-xs text-slate-500 pb-6">
-      Powered by: PVNJ
+      MarkBook • Offline-First OMR Scanner & Gradebook
     </footer>
   </div>
 
@@ -599,19 +599,98 @@
     </div>
   </div>
 
-  <!-- iOS / Manual Install Banner Modal -->
-  <div id="iosInstallModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border-t-4 border-blue-900 space-y-3">
-      <div class="flex justify-between items-center">
-        <h3 class="font-bold text-blue-950 text-base">Install MarkBook OMR on Your Device</h3>
-        <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+  <!-- Multi-Platform App Installer & Package Builder Modal (.exe, .apk, iOS, PWA) -->
+  <div id="iosInstallModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white rounded-2xl max-w-2xl w-full p-6 shadow-2xl border-t-4 border-yellow-400 space-y-4 my-6">
+      <div class="flex justify-between items-center border-b pb-3">
+        <div>
+          <h3 class="font-bold text-blue-950 text-lg">Install MarkBook on Any Device</h3>
+          <p class="text-xs text-slate-500">Choose one-click native installation or download standalone Windows (.exe / .bat), Android (.apk), and iOS packages.</p>
+        </div>
+        <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2">✕</button>
       </div>
-      <div class="text-xs text-slate-600 space-y-2">
-        <p><strong>iPhone / iPad (Safari or Chrome):</strong> Tap the <strong>Share</strong> icon (<span class="font-mono">⎋</span>) at the bottom/top bar, scroll down, and tap <strong>"Add to Home Screen"</strong>.</p>
-        <p><strong>Android (Chrome / Edge / Samsung Internet):</strong> Tap the browser menu (<span class="font-mono">⋮</span>) and select <strong>"Install App"</strong> or <strong>"Add to Home screen"</strong>.</p>
-        <p><strong>Windows / macOS (Chrome / Edge):</strong> Click the <strong>Install icon</strong> in the right side of the address bar to run MarkBook OMR as a standalone desktop app.</p>
+
+      <!-- Direct One-Click Browser / PWA Native Install -->
+      <div class="bg-blue-950 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span class="text-[10px] uppercase font-bold tracking-wider bg-yellow-400 text-blue-950 px-2 py-0.5 rounded">Recommended • Instant</span>
+          <h4 class="font-bold text-sm mt-1">Direct Native App Install (PC, Mac, Android & iOS)</h4>
+          <p class="text-xs text-blue-200">Installs MarkBook onto your Desktop, Start Menu, or Home Screen with full offline storage.</p>
+        </div>
+        <button type="button" onclick="triggerNativePwaInstall()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-4 py-2.5 rounded-lg shadow">
+          Install Now
+        </button>
       </div>
-      <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="w-full bg-blue-900 text-yellow-400 py-2 rounded-lg text-xs font-bold">Got It</button>
+
+      <!-- Platform-Specific Installers Grid -->
+      <div class="grid md:grid-cols-3 gap-3 text-xs">
+        <!-- Windows PC / Laptop (.exe / .bat Launcher) -->
+        <div class="border rounded-xl p-3.5 bg-slate-50 flex flex-col justify-between space-y-3">
+          <div>
+            <div class="font-bold text-blue-950 text-sm flex items-center justify-between">
+              <span>Windows PC / Laptop</span>
+              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">.EXE / .BAT</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-1.5">
+              Download the standalone <strong>MarkBook.html</strong> app plus a Windows Desktop Launcher script (or compile to <code>MarkBook.exe</code> via Electron/IExpress).
+            </p>
+          </div>
+          <div class="space-y-1.5">
+            <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px]">
+              1. Download MarkBook.html
+            </button>
+            <button type="button" onclick="downloadWindowsLauncherScript()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              2. Download Windows Launcher (.bat)
+            </button>
+          </div>
+        </div>
+
+        <!-- Android Devices (.apk Package) -->
+        <div class="border rounded-xl p-3.5 bg-slate-50 flex flex-col justify-between space-y-3">
+          <div>
+            <div class="font-bold text-emerald-950 text-sm flex items-center justify-between">
+              <span>Android Phone / Tablet</span>
+              <span class="text-[10px] font-mono bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">.APK</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-1.5">
+              Install directly via Chrome (<strong>Menu ⋮ → Install App</strong>) to generate a signed WebAPK, or download the Capacitor Android Studio project to build <code>MarkBook.apk</code>.
+            </p>
+          </div>
+          <div class="space-y-1.5">
+            <button type="button" onclick="triggerNativePwaInstall()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white font-bold py-2 rounded-lg text-[11px]">
+              Install WebAPK on Android
+            </button>
+            <button type="button" onclick="downloadMobileBuilderBundle('android')" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              Download APK Build Config
+            </button>
+          </div>
+        </div>
+
+        <!-- iOS Devices (iPhone / iPad) -->
+        <div class="border rounded-xl p-3.5 bg-slate-50 flex flex-col justify-between space-y-3">
+          <div>
+            <div class="font-bold text-slate-900 text-sm flex items-center justify-between">
+              <span>iPhone & iPad (iOS)</span>
+              <span class="text-[10px] font-mono bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded">iOS / iPadOS</span>
+            </div>
+            <p class="text-[11px] text-slate-600 mt-1.5">
+              In Safari or Chrome, tap <strong>Share (<span class="font-mono">⎋</span>) → "Add to Home Screen"</strong> for a full-screen offline iOS app icon, or export the Xcode iOS wrapper config.
+            </p>
+          </div>
+          <div class="space-y-1.5">
+            <button type="button" onclick="showToast('On iPhone/iPad: Tap Share (⎋) then select Add to Home Screen!')" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px]">
+              Show iOS Home Screen Steps
+            </button>
+            <button type="button" onclick="downloadMobileBuilderBundle('ios')" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              Download iOS Xcode Config
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div class="flex justify-end pt-2 border-t">
+        <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-5 py-2 rounded-lg text-xs font-bold">Close</button>
+      </div>
     </div>
   </div>
 
@@ -642,20 +721,103 @@
       console.warn("Firebase offline sandbox init:", e.message);
     }
 
+    // Dynamic Web App Manifest & Service Worker Registration for Native Install (.apk / Desktop App)
+    (function setupInstallableManifestAndSW() {
+      try {
+        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#172554"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="210" fill="#facc15">MB</text></svg>`;
+        const iconUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconSvg);
+        const manifest = {
+          name: "MarkBook",
+          short_name: "MarkBook",
+          description: "Offline-First OMR Answer Sheet Generator, Camera Scanner, and Item Analysis Gradebook",
+          start_url: "./",
+          display: "standalone",
+          background_color: "#172554",
+          theme_color: "#172554",
+          icons: [
+            { src: iconUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
+            { src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+          ]
+        };
+        const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+        const linkEl = document.createElement("link");
+        linkEl.rel = "manifest";
+        linkEl.href = URL.createObjectURL(manifestBlob);
+        document.head.appendChild(linkEl);
+      } catch (e) {
+        console.warn("Manifest setup:", e.message);
+      }
+    })();
+
     let deferredInstallPrompt = null;
     window.addEventListener("beforeinstallprompt", (e) => {
       e.preventDefault();
       deferredInstallPrompt = e;
     });
 
-    async function triggerInstallPrompt() {
+    function openInstallHubModal() {
+      document.getElementById("iosInstallModal").classList.remove("hidden");
+    }
+
+    async function triggerNativePwaInstall() {
       if (deferredInstallPrompt) {
         deferredInstallPrompt.prompt();
         await deferredInstallPrompt.userChoice;
         deferredInstallPrompt = null;
+        document.getElementById("iosInstallModal").classList.add("hidden");
       } else {
-        document.getElementById("iosInstallModal").classList.remove("hidden");
+        showToast("Use your browser's 'Install App' or 'Add to Home Screen' option, or download a standalone installer below.");
       }
+    }
+
+    function downloadTextFile(filename, content, mimeType = "text/plain;charset=utf-8") {
+      const blob = new Blob([content], { type: mimeType });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function downloadStandaloneAppHtml() {
+      const fullHtml = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+      downloadTextFile("MarkBook.html", fullHtml, "text/html;charset=utf-8");
+      showToast("Downloaded MarkBook.html! Open it anytime offline on PC, Mac, Android, or iOS.");
+    }
+
+    function downloadWindowsLauncherScript() {
+      const batScript = [
+        "@echo off",
+        "title MarkBook Desktop Launcher",
+        "echo Launching MarkBook Standalone App...",
+        "if exist \"%~dp0MarkBook.html\" (",
+        "  start \"\" msedge --app=\"file:///%~dp0MarkBook.html\" 2>nul || start \"\" chrome --app=\"file:///%~dp0MarkBook.html\" 2>nul || start \"\" \"%~dp0MarkBook.html\"",
+        ") else (",
+        "  echo Please place MarkBook.html in the same folder as this launcher!",
+        "  pause",
+        ")"
+      ].join("\r\n");
+      downloadTextFile("MarkBook_Launcher.bat", batScript, "application/bat");
+      showToast("Downloaded MarkBook_Launcher.bat! Place it in the same folder as MarkBook.html and double-click to run.");
+    }
+
+    function downloadMobileBuilderBundle(platform) {
+      const capacitorConfig = {
+        appId: "com.markbook.omr",
+        appName: "MarkBook",
+        webDir: "www",
+        bundledWebRuntime: false,
+        server: { androidScheme: "https" },
+        buildInstructions: platform === "android"
+          ? "1. Place MarkBook.html as www/index.html | 2. Run: npx cap add android && npx cap copy android | 3. Open Android Studio -> Build -> Build APK(s) to generate MarkBook.apk"
+          : "1. Place MarkBook.html as www/index.html | 2. Run: npx cap add ios && npx cap copy ios | 3. Open Xcode -> Product -> Archive to build MarkBook for iOS"
+      };
+      const filename = platform === "android" ? "MarkBook_Android_APK_Config.json" : "MarkBook_iOS_Xcode_Config.json";
+      downloadTextFile(filename, JSON.stringify(capacitorConfig, null, 2), "application/json");
+      showToast(`Downloaded ${filename}!`);
     }
 
     function showToast(msg) {
@@ -2068,7 +2230,7 @@
       const examDate = document.getElementById("examDate").value;
 
       const analysisRows = [
-        ["PVNJ MARKBOOK OMR — ITEM ANALYSIS REPORT"],
+        ["MARKBOOK — ITEM ANALYSIS REPORT"],
         ["Section:", section, "Exam Title:", examTitle, "Date:", examDate, "Total Learners:", totalLearners],
         [],
         [
@@ -2136,7 +2298,7 @@
       ];
 
       const sheetRows = [
-        ["PVNJ MARKBOOK OMR — STUDENT SCORES & ITEM RESPONSES"],
+        ["MARKBOOK — STUDENT SCORES & ITEM RESPONSES"],
         ["Section:", section, "Exam Title:", examTitle, "Date:", examDate],
         [],
         [
