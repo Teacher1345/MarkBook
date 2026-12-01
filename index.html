@@ -87,7 +87,19 @@
       display: inline-flex; align-items: center; justify-content: center;
       font-weight: 700; color: #0f172a;
     }
-    .anchor-box { width: 18px; height: 18px; background: #000; flex-shrink: 0; }
+    .anchor-box { width: 22px; height: 22px; background: #000; flex-shrink: 0; position: relative; }
+    .anchor-box::after {
+      content: ""; position: absolute; inset: 4px; border: 2px solid #fff;
+    }
+    .anchor-box.top-right-key::before {
+      content: ""; position: absolute; inset: 7px; background: #fff;
+    }
+    .timing-tick {
+      width: 6px; height: 6px; background: #000; flex-shrink: 0; display: inline-block;
+    }
+    .sub-anchor {
+      width: 8px; height: 8px; background: #000; flex-shrink: 0; display: inline-block;
+    }
   </style>
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans">
@@ -458,25 +470,30 @@
       <section id="tab-sheet" class="tab-panel hidden space-y-4">
         <div class="flex flex-wrap justify-between items-center gap-3">
           <div>
-            <p class="text-sm font-bold text-blue-950">Single-Page A4 Layout (210mm × 297mm)</p>
-            <p class="text-xs text-slate-600">Displays configured Exam Parts directly inside the bubble columns. Works offline—print anytime.</p>
+            <p class="text-sm font-bold text-blue-950">Single-Page A4 Layout (210mm × 297mm) with Optical Scanning Points</p>
+            <p class="text-xs text-slate-600">Includes 4 corner registration fiducials, Roll matrix anchors, and column timing marks so printed or exported sheets scan accurately.</p>
           </div>
-          <button type="button" onclick="window.print()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-5 py-2.5 rounded-lg text-sm font-bold shadow">
-            Print A4 OMR Sheet
-          </button>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="downloadExportedOmrSheet()" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow">
+              Download / Export OMR Sheet (.HTML)
+            </button>
+            <button type="button" onclick="window.print()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow">
+              Print A4 OMR Sheet
+            </button>
+          </div>
         </div>
 
         <div class="overflow-x-auto bg-slate-200 p-4 rounded-xl flex justify-center">
           <div id="printableSheet" class="a4-sheet bg-white border-2 border-slate-500 shadow-lg flex flex-col justify-between">
             <div>
               <div class="flex justify-between items-start gap-2 mb-2">
-                <div class="anchor-box"></div>
+                <div class="anchor-box" title="Top-Left Optical Fiducial Point"></div>
                 <div class="text-center flex-1">
                   <h2 id="sheetHeaderTitle" class="font-bold text-base uppercase text-blue-950 leading-tight">Quarterly Assessment</h2>
                   <p id="sheetSubHeader" class="text-[11px] font-semibold text-blue-800">Section: Grade 8 - Rizal • Multiple Choice (40 Items)</p>
-                  <p class="text-[9.5px] text-slate-500">INSTRUCTIONS: Shade bubbles completely using dark pencil or black/blue pen. Do not fold.</p>
+                  <p class="text-[9.5px] text-slate-500">INSTRUCTIONS: Shade bubbles completely using dark pencil or black/blue pen. Keep all black corner &amp; timing marks clear.</p>
                 </div>
-                <div class="anchor-box"></div>
+                <div class="anchor-box top-right-key" title="Top-Right Orientation Fiducial Point"></div>
               </div>
 
               <div class="grid grid-cols-12 gap-2 border border-slate-400 p-2 mb-2.5 items-stretch">
@@ -490,9 +507,18 @@
                     <strong>Roll Number Shading Guide:</strong> Write your Roll Number in the top boxes, then shade the matching circle directly below each digit.
                   </div>
                 </div>
-                <div class="col-span-5 flex flex-col items-center justify-center">
-                  <div class="text-[10px] font-bold uppercase text-blue-950 mb-1 tracking-wider">ROLL NUMBER</div>
+                <div class="col-span-5 flex flex-col items-center justify-center relative">
+                  <div class="w-full flex items-center justify-between px-1 mb-1">
+                    <span class="sub-anchor" title="Roll Matrix Top-Left Anchor"></span>
+                    <span class="text-[10px] font-bold uppercase text-blue-950 tracking-wider">ROLL NUMBER</span>
+                    <span class="sub-anchor" title="Roll Matrix Top-Right Anchor"></span>
+                  </div>
                   <div id="rollMatrixContainer" class="border border-slate-700 p-1 bg-slate-50"></div>
+                  <div class="w-full flex items-center justify-between px-1 mt-1">
+                    <span class="sub-anchor" title="Roll Matrix Bottom-Left Anchor"></span>
+                    <span class="text-[7.5px] text-slate-400 font-mono">OPTICAL ROLL ZONE</span>
+                    <span class="sub-anchor" title="Roll Matrix Bottom-Right Anchor"></span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -500,9 +526,12 @@
             <div id="omrBubbleContainer" class="flex-1 grid gap-x-3 items-stretch py-1 min-h-0"></div>
 
             <div class="flex justify-between items-end pt-2 border-t border-slate-200 mt-1">
-              <div class="anchor-box"></div>
-              <span id="sheetFooterCode" class="text-[9px] text-slate-500 font-mono">GRADE-8-RIZAL__QUARTERLY-ASSESSMENT</span>
-              <div class="anchor-box"></div>
+              <div class="anchor-box" title="Bottom-Left Optical Fiducial Point"></div>
+              <div class="text-center">
+                <span id="sheetFooterCode" class="block text-[9px] text-slate-600 font-mono font-bold">GRADE-8-RIZAL__QUARTERLY-ASSESSMENT</span>
+                <span class="text-[8px] text-slate-400">ALIGN ALL 4 CORNER SCANNING POINTS INSIDE CAMERA FRAME</span>
+              </div>
+              <div class="anchor-box" title="Bottom-Right Optical Fiducial Point"></div>
             </div>
           </div>
         </div>
@@ -515,6 +544,12 @@
             <div class="relative bg-black rounded-xl overflow-hidden aspect-[3/4] max-h-[500px] flex items-center justify-center">
               <video id="cameraFeed" autoplay playsinline class="w-full h-full object-cover"></video>
               <div class="absolute inset-4 border-2 border-dashed border-yellow-400 pointer-events-none rounded-lg">
+                <!-- 4 Corner Optical Target Reticles matching the A4 Sheet Anchor Boxes -->
+                <div class="absolute -top-1 -left-1 w-6 h-6 border-t-4 border-l-4 border-yellow-300"></div>
+                <div class="absolute -top-1 -right-1 w-6 h-6 border-t-4 border-r-4 border-yellow-300"></div>
+                <div class="absolute -bottom-1 -left-1 w-6 h-6 border-b-4 border-l-4 border-yellow-300"></div>
+                <div class="absolute -bottom-1 -right-1 w-6 h-6 border-b-4 border-r-4 border-yellow-300"></div>
+
                 <div class="absolute top-2 right-2 w-[38%] h-[24%] border-2 border-emerald-400 rounded flex items-end justify-center pb-0.5">
                   <span class="bg-emerald-950/80 text-emerald-300 text-[9px] px-1 rounded font-bold">ROLL BUBBLES</span>
                 </div>
@@ -526,6 +561,10 @@
             <div class="flex flex-wrap gap-2">
               <button type="button" onclick="startCamera()" class="flex-1 bg-slate-800 text-white py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Start Camera</button>
               <button type="button" onclick="captureAndGrade()" class="flex-1 bg-blue-900 text-yellow-400 py-2.5 rounded-lg text-xs sm:text-sm font-bold">Scan Roll &amp; Grade</button>
+              <label class="w-full bg-slate-700 hover:bg-slate-600 text-white py-2 rounded-lg text-xs font-bold text-center cursor-pointer">
+                Upload Scanned / Photo Sheet Image
+                <input type="file" accept="image/*" onchange="handleUploadedSheetImage(event)" class="hidden" />
+              </label>
               <button type="button" onclick="simulateDemoScan()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs font-bold">
                 Simulate Sample Scan (Test Without Camera)
               </button>
@@ -2154,8 +2193,9 @@
       let numCols = maxChoices >= 8 ? 2 : maxChoices >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
       const rowsPerCol = Math.ceil(count / numCols);
       const isCompact = rowsPerCol > 26 || maxChoices >= 7;
-      const bubbleSize = rowsPerCol <= 15 ? "20px" : rowsPerCol <= 22 ? "18.5px" : isCompact ? "15px" : "17.5px";
-      const bubbleFont = rowsPerCol <= 15 ? "10.5px" : rowsPerCol <= 22 ? "9.5px" : isCompact ? "8px" : "9px";
+      const bubbleSize = rowsPerCol <= 15 ? "24px" : rowsPerCol <= 22 ? "22px" : isCompact ? "18px" : "20.5px";
+      const bubbleFont = rowsPerCol <= 15 ? "13px" : rowsPerCol <= 22 ? "12px" : isCompact ? "10px" : "11px";
+      const itemNumFont = rowsPerCol <= 15 ? "14px" : rowsPerCol <= 22 ? "13px" : isCompact ? "11.5px" : "12.5px";
 
       const container = document.getElementById("omrBubbleContainer");
       container.style.gridTemplateColumns = `repeat(${numCols}, minmax(0, 1fr))`;
@@ -2181,21 +2221,67 @@
           if (part && part.title !== activePartInCol) {
             activePartInCol = part.title;
             const partBanner = document.createElement("div");
-            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-1.5 py-0.5 my-0.5 rounded-sm text-[8.5px] flex justify-between items-center shrink-0";
+            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-2 py-0.5 my-0.5 rounded-sm text-[10px] flex justify-between items-center shrink-0";
             const isContinuation = itemNum > part.startItem;
             const partTypeBadge = part.testType === "TF" ? "T/F" : `A–${ALL_LETTERS[(part.choiceCount || 4) - 1]}`;
-            partBanner.innerHTML = `<span>${isContinuation ? `${part.title} (cont.)` : `${part.title} (${part.startItem}–${part.endItem})`}</span><span class="text-yellow-300 text-[7.5px] ml-1">${partTypeBadge}</span>`;
+            partBanner.innerHTML = `<span>${isContinuation ? `${part.title} (cont.)` : `${part.title} (${part.startItem}–${part.endItem})`}</span><span class="text-yellow-300 text-[9px] ml-1">${partTypeBadge}</span>`;
             colWrapper.appendChild(partBanner);
           }
 
           const rowDiv = document.createElement("div");
           rowDiv.className = "flex-1 flex items-center justify-between border-b border-slate-100 last:border-none";
           const bubblesHtml = itemOptions.map((opt) => `<span class="omr-bubble" style="width:${bubbleSize};height:${bubbleSize};font-size:${bubbleFont};">${opt}</span>`).join("");
-          rowDiv.innerHTML = `<span class="font-bold text-slate-900 mr-1.5" style="font-size:${isCompact ? "9.5px" : "11px"};min-width:22px;">${itemNum}.</span><div class="flex items-center gap-1 flex-1 justify-start">${bubblesHtml}</div>`;
+          rowDiv.innerHTML = `<span class="timing-tick mr-1.5" title="Row Optical Timing Mark"></span><span class="font-extrabold text-slate-950 mr-1.5" style="font-size:${itemNumFont};min-width:25px;">${itemNum}.</span><div class="flex items-center gap-1.5 flex-1 justify-start">${bubblesHtml}</div>`;
           colWrapper.appendChild(rowDiv);
         }
         container.appendChild(colWrapper);
       }
+    }
+
+    function downloadExportedOmrSheet() {
+      renderPrintableSheet();
+      const sheetOuterHtml = document.getElementById("printableSheet").outerHTML;
+      const title = document.getElementById("examTitle").value.trim() || "OMR_Sheet";
+      const sec = document.getElementById("activeSection").value.trim() || "Section";
+
+      const exportDoc = `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>${sec} - ${title} (OMR Answer Sheet)</title>
+  <script src="https://cdn.tailwindcss.com"><\/script>
+  <style>
+    @page { size: A4 portrait; margin: 5mm; }
+    @media print {
+      html, body { width: 210mm !important; height: 297mm !important; background: #fff !important; margin: 0 !important; padding: 0 !important; }
+      .no-print { display: none !important; }
+      #printableSheet {
+        width: 200mm !important; height: 287mm !important; min-height: 287mm !important;
+        margin: 0 !important; padding: 5mm !important; border: 1.5px solid #000 !important; box-shadow: none !important;
+      }
+    }
+    .a4-sheet { width: 210mm; height: 297mm; min-height: 297mm; padding: 6mm; box-sizing: border-box; margin: 12px auto; }
+    .omr-bubble { border: 1.4px solid #1e3a8a; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #1e3a8a; flex-shrink: 0; line-height: 1; }
+    .roll-bubble { width: 15px; height: 15px; font-size: 8.5px; border: 1.3px solid #0f172a; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #0f172a; }
+    .anchor-box { width: 22px; height: 22px; background: #000; flex-shrink: 0; position: relative; }
+    .anchor-box::after { content: ""; position: absolute; inset: 4px; border: 2px solid #fff; }
+    .anchor-box.top-right-key::before { content: ""; position: absolute; inset: 7px; background: #fff; }
+    .timing-tick { width: 6px; height: 6px; background: #000; flex-shrink: 0; display: inline-block; }
+    .sub-anchor { width: 8px; height: 8px; background: #000; flex-shrink: 0; display: inline-block; }
+  </style>
+</head>
+<body class="bg-slate-200 font-sans">
+  <div class="no-print text-center py-3 bg-blue-950 text-white text-xs flex justify-center items-center gap-3">
+    <span><strong>MarkBook Printable A4 OMR Sheet</strong> — Ready for printing &amp; optical camera scanning</span>
+    <button onclick="window.print()" class="bg-yellow-400 text-blue-950 font-bold px-4 py-1.5 rounded-lg">Print A4 Sheet</button>
+  </div>
+  ${sheetOuterHtml}
+</body>
+</html>`;
+
+      const safeName = `${sec}_${title}_OMR_Sheet.html`.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      downloadTextFile(safeName, exportDoc, "text/html;charset=utf-8");
+      showToast(`Exported ${safeName} with optical scanning fiducial points!`);
     }
 
     async function startCamera() {
@@ -2266,17 +2352,111 @@
       showToast(`Simulated scan saved for ${targetStu.studentName} (${targetStu.rollNumber}).`);
     }
 
+    function handleUploadedSheetImage(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        gradeCanvasSource(img, img.naturalWidth || 800, img.naturalHeight || 1100);
+        URL.revokeObjectURL(img.src);
+      };
+      img.src = URL.createObjectURL(file);
+    }
+
+    function detectAndWarpFourCornerFiducials(srcMat, threshMat) {
+      // Detect the 4 black square scanning anchor points near the sheet corners and perspective-warp to normalized A4 proportions
+      let contours = new cv.MatVector();
+      let hierarchy = new cv.Mat();
+      cv.findContours(threshMat, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+
+      const w = threshMat.cols;
+      const h = threshMat.rows;
+      const minArea = (w * h) * 0.00015;
+      const maxArea = (w * h) * 0.015;
+      const candidates = [];
+
+      for (let i = 0; i < contours.size(); i++) {
+        const cnt = contours.get(i);
+        const area = cv.contourArea(cnt);
+        if (area >= minArea && area <= maxArea) {
+          const rect = cv.boundingRect(cnt);
+          const aspect = rect.width / Math.max(1, rect.height);
+          if (aspect >= 0.7 && aspect <= 1.35) {
+            candidates.push({
+              x: rect.x + rect.width / 2,
+              y: rect.y + rect.height / 2,
+              area
+            });
+          }
+        }
+        cnt.delete();
+      }
+      contours.delete();
+      hierarchy.delete();
+
+      if (candidates.length < 4) return null;
+
+      // Pick the candidate closest to each of the 4 frame corners
+      const corners = [
+        { tx: 0, ty: 0 },     // Top-Left
+        { tx: w, ty: 0 },     // Top-Right
+        { tx: w, ty: h },     // Bottom-Right
+        { tx: 0, ty: h }      // Bottom-Left
+      ];
+      const matched = corners.map((c) => {
+        let best = null;
+        let bestDist = Infinity;
+        for (const p of candidates) {
+          const d = Math.hypot(p.x - c.tx, p.y - c.ty);
+          if (d < bestDist && d < Math.hypot(w, h) * 0.25) {
+            bestDist = d;
+            best = p;
+          }
+        }
+        return best;
+      });
+
+      if (matched.some((m) => !m)) return null;
+
+      const normW = 794;
+      const normH = 1123;
+      const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        matched[0].x, matched[0].y,
+        matched[1].x, matched[1].y,
+        matched[2].x, matched[2].y,
+        matched[3].x, matched[3].y
+      ]);
+      const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
+        18, 18,
+        normW - 18, 18,
+        normW - 18, normH - 18,
+        18, normH - 18
+      ]);
+
+      const M = cv.getPerspectiveTransform(srcTri, dstTri);
+      const warped = new cv.Mat();
+      cv.warpPerspective(threshMat, warped, M, new cv.Size(normW, normH));
+      srcTri.delete();
+      dstTri.delete();
+      M.delete();
+      return { warped, points: matched };
+    }
+
     function captureAndGrade() {
+      const video = document.getElementById("cameraFeed");
+      gradeCanvasSource(video, video.videoWidth || 640, video.videoHeight || 480);
+    }
+
+    function gradeCanvasSource(sourceEl, sourceW, sourceH) {
       if (typeof cv === "undefined") {
         return showToast("OpenCV is still loading or blocked offline. Use 'Simulate Sample Scan' to test.");
       }
-      const video = document.getElementById("cameraFeed");
       const canvas = document.getElementById("processedCanvas");
       const ctx = canvas.getContext("2d");
 
-      canvas.width = video.videoWidth || 640;
-      canvas.height = video.videoHeight || 480;
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      canvas.width = sourceW;
+      canvas.height = sourceH;
+      ctx.drawImage(sourceEl, 0, 0, canvas.width, canvas.height);
 
       let src = cv.imread(canvas);
       let gray = new cv.Mat();
@@ -2285,11 +2465,18 @@
       cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
       cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 15, 4);
 
+      // Attempt 4-corner fiducial alignment & perspective warp
+      const warpRes = detectAndWarpFourCornerFiducials(src, thresh);
+      const activeMat = warpRes ? warpRes.warped : thresh;
+      if (warpRes) {
+        showToast("4 Corner Scanning Points locked & perspective-aligned!");
+      }
+
       const rollDigits = parseInt(document.getElementById("rollDigits").value) || 2;
-      const rollStartX = Math.floor(thresh.cols * 0.56);
-      const rollStartY = Math.floor(thresh.rows * 0.14);
-      const rollRegionW = Math.floor(thresh.cols * 0.34);
-      const rollRegionH = Math.floor(thresh.rows * 0.18);
+      const rollStartX = Math.floor(activeMat.cols * 0.56);
+      const rollStartY = Math.floor(activeMat.rows * 0.14);
+      const rollRegionW = Math.floor(activeMat.cols * 0.34);
+      const rollRegionH = Math.floor(activeMat.rows * 0.18);
 
       let decodedRoll = "";
       for (let d = 0; d < rollDigits; d++) {
@@ -2298,8 +2485,8 @@
         for (let num = 0; num <= 9; num++) {
           const rx = rollStartX + d * (rollRegionW / rollDigits);
           const ry = rollStartY + num * (rollRegionH / 10);
-          const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(rx), thresh.cols - 12)), Math.max(0, Math.min(Math.floor(ry), thresh.rows - 12)), 10, 10);
-          let roi = thresh.roi(rect);
+          const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(rx), activeMat.cols - 12)), Math.max(0, Math.min(Math.floor(ry), activeMat.rows - 12)), 10, 10);
+          let roi = activeMat.roi(rect);
           let count = cv.countNonZero(roi);
           roi.delete();
           if (count > maxDarkPixels) {
@@ -2321,10 +2508,10 @@
       const rowsPerCol = Math.ceil(totalItems / numCols);
       const detectedResponses = [];
 
-      const startX = Math.floor(thresh.cols * 0.08);
-      const startY = Math.floor(thresh.rows * 0.35);
-      const regionW = Math.floor(thresh.cols * 0.84);
-      const regionH = Math.floor(thresh.rows * 0.56);
+      const startX = Math.floor(activeMat.cols * 0.08);
+      const startY = Math.floor(activeMat.rows * 0.35);
+      const regionW = Math.floor(activeMat.cols * 0.84);
+      const regionH = Math.floor(activeMat.rows * 0.56);
 
       for (let q = 0; q < totalItems; q++) {
         const colIdx = Math.floor(q / rowsPerCol);
@@ -2338,8 +2525,8 @@
           const optSpacing = (colWidth * 0.72) / itemOptions.length;
           const cellX = startX + colIdx * colWidth + colWidth * 0.22 + optIdx * optSpacing;
           const cellY = startY + rowIdx * (regionH / rowsPerCol);
-          const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(cellX), thresh.cols - 14)), Math.max(0, Math.min(Math.floor(cellY), thresh.rows - 14)), 12, 12);
-          let roi = thresh.roi(rect);
+          const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(cellX), activeMat.cols - 14)), Math.max(0, Math.min(Math.floor(cellY), activeMat.rows - 14)), 12, 12);
+          let roi = activeMat.roi(rect);
           let filledPixels = cv.countNonZero(roi);
           roi.delete();
 
@@ -2351,7 +2538,8 @@
         detectedResponses.push(chosenOption);
       }
 
-      cv.imshow("processedCanvas", thresh);
+      cv.imshow("processedCanvas", activeMat);
+      if (warpRes) warpRes.warped.delete();
       src.delete(); gray.delete(); thresh.delete();
 
       saveScannedLearnerRecord(finalRoll, detectedResponses);
