@@ -1327,6 +1327,8 @@
               students: task.students,
               updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             });
+          } else if (task.type === "DELETE_EXAM") {
+            await db.doc(`${scope}/omr_exams/${task.examId}`).delete();
           } else if (task.type === "SAVE_SCAN") {
             await db.doc(`${scope}/omr_exams/${task.examId}/scans/${task.record.rollNumber}`).set({
               ...task.record,
@@ -1596,11 +1598,23 @@
             <div>
               <div class="flex justify-between items-start gap-2">
                 <span class="text-[11px] font-bold uppercase px-2 py-0.5 rounded ${isDone ? "bg-slate-200 text-slate-700" : "bg-emerald-100 text-emerald-800"}">${ex.status || "Active"}</span>
-                <span class="text-[11px] text-slate-500 font-mono">${ex.examDate || ""}</span>
+                <div class="flex items-center gap-2">
+                  <span class="text-[11px] text-slate-500 font-mono">${ex.examDate || ""}</span>
+                  <button type="button" onclick="promptDeleteSavedExam('${ex.examId}')" title="Delete Saved Exam" class="text-[11px] text-red-600 hover:text-red-800 font-bold px-1.5 py-0.5 rounded hover:bg-red-50">
+                    Delete
+                  </button>
+                </div>
               </div>
               <h3 class="font-bold text-blue-950 text-sm mt-2">${ex.examTitle}</h3>
               <p class="text-xs font-semibold text-blue-700">${ex.section}</p>
               <p class="text-[11px] text-slate-500 mt-1">${ex.itemCount} Items • ${partsCount} Part(s) • ${scanCount} Graded</p>
+            </div>
+            <div id="delConfirm_${ex.examId}" class="hidden bg-red-50 border border-red-200 rounded-lg p-2.5 text-xs space-y-2">
+              <p class="text-red-800 font-semibold">Delete this exam and its ${scanCount} graded scan(s)?</p>
+              <div class="flex gap-2">
+                <button type="button" onclick="confirmDeleteSavedExam('${ex.examId}')" class="flex-1 bg-red-700 hover:bg-red-600 text-white py-1 rounded font-bold">Yes, Delete</button>
+                <button type="button" onclick="cancelDeleteSavedExam('${ex.examId}')" class="flex-1 bg-white border border-slate-300 text-slate-700 py-1 rounded font-semibold">Cancel</button>
+              </div>
             </div>
             <div class="flex gap-2 pt-2 border-t">
               <button type="button" onclick="openSavedExam('${ex.examId}', 'setup')" class="flex-1 bg-blue-900 text-yellow-400 py-1.5 rounded text-xs font-bold">Review Key</button>
@@ -1609,6 +1623,42 @@
           </div>
         `;
       });
+    }
+
+    function promptDeleteSavedExam(examId) {
+      const box = document.getElementById(`delConfirm_${examId}`);
+      if (box) box.classList.remove("hidden");
+    }
+
+    function cancelDeleteSavedExam(examId) {
+      const box = document.getElementById(`delConfirm_${examId}`);
+      if (box) box.classList.add("hidden");
+    }
+
+    function confirmDeleteSavedExam(examId) {
+      const exams = readLocal("EXAMS", {});
+      const targetExam = exams[examId];
+      if (!targetExam) return;
+
+      delete exams[examId];
+      writeLocal("EXAMS", exams);
+
+      const allScans = readLocal("SCANS", {});
+      if (allScans[examId]) {
+        delete allScans[examId];
+        writeLocal("SCANS", allScans);
+      }
+
+      if (getExamId() === examId) {
+        document.getElementById("examTitle").value = "";
+        onContextChange();
+      }
+
+      enqueueSyncTask({ type: "DELETE_EXAM", dedupeKey: `DEL_EXAM_${examId}`, examId });
+      renderExamLibrary();
+      renderResultsTable();
+      renderItemAnalysis();
+      showToast(`Deleted "${targetExam.section} — ${targetExam.examTitle}".`);
     }
 
     function openSavedExam(examId, targetTab) {
