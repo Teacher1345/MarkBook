@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Markbook – grade multiple-choice sheets with your phone</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#EEF2F4;--ink:#14212B;--mut:#5B6B77;--line:#CBD5DB;--card:#fff;--acc:#F2C230;--ok:#1F7A4D;--bad:#C8372D}
+@media(prefers-color-scheme:dark){:root{--bg:#10171C;--ink:#E7EEF2;--mut:#93A3AE;--line:#2A3842;--card:#18222A}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:2px solid var(--ink)}
+h1{margin:0;font-size:1.4rem;font-weight:800;letter-spacing:-.02em}
+main{max-width:860px;margin:0 auto;padding:20px}
+nav{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
+button,select,input{font:inherit;color:inherit}
+button{border:2px solid var(--ink);background:var(--card);padding:8px 14px;border-radius:6px;cursor:pointer;font-weight:600}
+button.p{background:var(--acc);color:#14212B}
+button.on{background:var(--ink);color:var(--bg)}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input,select{border:2px solid var(--line);background:var(--card);padding:8px;border-radius:6px}
+.card{background:var(--card);border:2px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.keygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin-top:12px}
+.k{display:flex;align-items:center;gap:4px}.k b{width:28px;text-align:right;color:var(--mut)}
+.k button{padding:2px 9px;border-width:1px}.k button.on{background:var(--ok);border-color:var(--ok);color:#fff}
+table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+canvas{max-width:100%;border:2px solid var(--ink);border-radius:6px}
+.mut{color:var(--mut)}.err{color:var(--bad);font-weight:600}.score{font-size:2.6rem;font-weight:800;line-height:1}
+.hide{display:none!important}
+#sheetBox{background:#fff;color:#000;width:210mm;height:297mm;position:relative;margin:0 auto;border:1px solid var(--line);overflow:hidden;transform-origin:top left}
+#sheetBox *{position:absolute}
+.mk{background:#000;width:8mm;height:8mm}
+.bb{width:6mm;height:6mm;border:.35mm solid #000;border-radius:50%}
+.tt{font:3.2mm/1 Arial,sans-serif;white-space:nowrap}
+@media print{body *{visibility:hidden}#sheetBox,#sheetBox *{visibility:visible}#sheetBox{position:fixed;left:0;top:0;border:0;transform:none!important}@page{size:A4;margin:0}}
+</style>
+</head>
+<body>
+<header><h1>Markbook</h1><div class="row"><span id="who" class="mut"></span><button id="auth">Sign in with Google</button></div></header>
+<main>
+<div id="gate" class="card"><p>Sign in to create exams, print answer sheets and scan completed ones.</p></div>
+<div id="app" class="hide">
+<nav id="tabs">
+<button data-t="exams" class="on">Exams</button><button data-t="sheet">Answer sheet</button><button data-t="scan">Scan</button><button data-t="results">Results</button>
+</nav>
+
+<section id="t-exams">
+<div class="card"><div class="row">
+<input id="exName" placeholder="Exam name" aria-label="Exam name">
+<label>Questions <input id="exN" type="number" min="1" max="50" value="20" style="width:76px"></label>
+<label>Choices <select id="exC"><option>2</option><option>3</option><option>4</option><option selected>5</option></select></label>
+<button class="p" id="exNew">Create exam</button></div>
+<div id="keyBox" class="hide"><div class="keygrid" id="keyGrid"></div>
+<div class="row" style="margin-top:12px"><button class="p" id="keySave">Save answer key</button><span class="mut" id="keyMsg"></span></div></div></div>
+<div class="card"><table id="exList"></table></div>
+</section>
+
+<section id="t-sheet" class="hide">
+<p class="mut" id="sheetInfo"></p>
+<div class="row" style="margin-bottom:12px"><button class="p" id="print">Print sheet</button><span class="mut">Print at 100% scale on A4, no “fit to page”.</span></div>
+<div id="sheetWrap"><div id="sheetBox"></div></div>
+</section>
+
+<section id="t-scan" class="hide">
+<div class="card"><p id="scanInfo" class="mut"></p>
+<div class="row"><input id="file" type="file" accept="image/*" capture="environment" aria-label="Photo of answer sheet"></div>
+<p class="mut">Lay the sheet flat in good light and keep all four black corner squares in the frame.</p>
+<p id="scanErr" class="err"></p></div>
+<div id="scanOut" class="card hide"><div class="row"><div><div class="score" id="score"></div><div class="mut" id="scoreSub"></div></div>
+<input id="stuName" placeholder="Student name or ID" aria-label="Student name or ID"><button class="p" id="saveRes">Save result</button></div>
+<p><canvas id="cv"></canvas></p></div>
+</section>
+
+<section id="t-results" class="hide">
+<div class="row" style="margin-bottom:12px"><button id="exportBtn" class="p">Export to Google Sheets</button><span class="mut" id="expMsg"></span></div>
+<div class="card"><table id="resList"></table></div>
+</section>
+</div>
+</main>
+
+<script type="module">
+/* ====== CONFIG: paste your own values ====== */
+const firebaseConfig={
+  apiKey:"AIzaSyBmtwpKK5ooJx4lmp2IATESFlM1ga6oNEg",
+  authDomain:"markbook-fc646.firebaseapp.com",
+  projectId:"markbook-fc646",
+  storageBucket:"markbook-fc646.firebasestorage.app",
+  messagingSenderId:"252943135258",
+  appId:"1:252943135258:web:a1cf8e18d9a574d63ad7a3"
+};
+const APPS_SCRIPT_URL="https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec";
+const APPS_SCRIPT_SECRET="change-me";
+/* =========================================== */
+import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import{getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import{getFirestore,collection,addDoc,getDocs,setDoc,doc,deleteDoc,query,orderBy,serverTimestamp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
+const $=s=>document.querySelector(s),L="ABCDE";
+let user,exams=[],cur=null,key=[],last=null;
+
+/* ---------- auth ---------- */
+$("#auth").onclick=()=>user?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider());
+onAuthStateChanged(auth,u=>{user=u;$("#who").textContent=u?u.displayName:"";$("#auth").textContent=u?"Sign out":"Sign in with Google";
+ $("#gate").classList.toggle("hide",!!u);$("#app").classList.toggle("hide",!u);if(u)loadExams()});
+document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
+function tab(t){document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
+ ["exams","sheet","scan","results"].forEach(x=>$("#t-"+x).classList.toggle("hide",x!==t));
+ if(t==="sheet")drawSheet();if(t==="scan")$("#scanInfo").textContent=cur?"Scanning for: "+cur.name:"Pick an exam first.";if(t==="results")loadResults()}
+const exCol=()=>collection(db,"users",user.uid,"exams");
+
+/* ---------- exams ---------- */
+async function loadExams(){const s=await getDocs(query(exCol(),orderBy("created","desc")));
+ exams=s.docs.map(d=>({id:d.id,...d.data()}));
+ $("#exList").innerHTML=exams.length?exams.map(e=>`<tr><td><b>${esc(e.name)}</b><br><span class="mut">${e.n} questions, ${e.c} choices${e.key?.every(Boolean)?"":" · key incomplete"}</span></td>
+ <td style="text-align:right"><button data-o="${e.id}" class="${cur?.id===e.id?"on":""}">${cur?.id===e.id?"Selected":"Select"}</button> <button data-d="${e.id}">Delete</button></td></tr>`).join(""):
+ `<tr><td class="mut">No exams yet. Name one above and create it.</td></tr>`;
+ $("#exList").querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>{cur=exams.find(e=>e.id===b.dataset.o);key=[...cur.key];showKey();loadExams()});
+ $("#exList").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{if(confirm("Delete this exam?")){await deleteDoc(doc(exCol(),b.dataset.d));if(cur?.id===b.dataset.d){cur=null;$("#keyBox").classList.add("hide")}loadExams()}})}
+$("#exNew").onclick=async()=>{const name=$("#exName").value.trim(),n=+$("#exN").value,c=+$("#exC").value;
+ if(!name||n<1||n>50)return alert("Enter a name and 1–50 questions.");
+ const e={name,n,c,key:Array(n).fill(""),created:serverTimestamp()};const r=await addDoc(exCol(),e);
+ cur={id:r.id,...e};key=[...e.key];showKey();$("#exName").value="";loadExams()};
+function showKey(){$("#keyBox").classList.remove("hide");
+ $("#keyGrid").innerHTML=key.map((a,i)=>`<div class="k"><b>${i+1}</b>${[...L.slice(0,cur.c)].map(l=>`<button data-q="${i}" data-l="${l}" class="${a===l?"on":""}">${l}</button>`).join("")}</div>`).join("");
+ $("#keyGrid").querySelectorAll("button").forEach(b=>b.onclick=()=>{key[+b.dataset.q]=b.dataset.l;showKey()})}
+$("#keySave").onclick=async()=>{await setDoc(doc(exCol(),cur.id),{key},{merge:true});cur.key=[...key];$("#keyMsg").textContent="Saved.";loadExams()};
+
+/* ---------- sheet geometry (mm, A4) – shared by printing and scanning ---------- */
+const MK={tl:[15,15],tr:[195,15],bl:[15,282],br:[195,282]};
+const bub=(q,j)=>[40+Math.floor(q/25)*90+j*10,50+(q%25)*9];
+function drawSheet(){const box=$("#sheetBox");if(!cur){$("#sheetInfo").textContent="Pick an exam first.";box.innerHTML="";return}
+ $("#sheetInfo").textContent=cur.name+" · "+cur.n+" questions";
+ const mm=(v)=>v+"mm";let h="";
+ for(const[x,y]of Object.values(MK))h+=`<div class="mk" style="left:${mm(x-4)};top:${mm(y-4)}"></div>`;
+ h+=`<div class="tt" style="left:25mm;top:22mm;font-size:5mm;font-weight:bold">${esc(cur.name)}</div>`;
+ h+=`<div class="tt" style="left:25mm;top:31mm">Name: ______________________________   Date: ____________</div>`;
+ h+=`<div class="tt" style="left:25mm;top:37mm;font-size:2.6mm">Fill bubbles completely with a dark pen or pencil. Do not mark the black squares.</div>`;
+ for(let col=0;col<(cur.n>25?2:1);col++)for(let j=0;j<cur.c;j++)h+=`<div class="tt" style="left:${mm(40+col*90+j*10-1)};top:${mm(43)};width:2mm;text-align:center">${L[j]}</div>`;
+ for(let q=0;q<cur.n;q++){const[x0,y0]=bub(q,0);h+=`<div class="tt" style="left:${mm(x0-12)};top:${mm(y0-1.4)};width:7mm;text-align:right">${q+1}</div>`;
+  for(let j=0;j<cur.c;j++){const[x,y]=bub(q,j);h+=`<div class="bb" style="left:${mm(x-3)};top:${mm(y-3)}"></div>`}}
+ box.innerHTML=h;fit()}
+function fit(){const w=Math.min(innerWidth-40,794),s=w/793.7;$("#sheetBox").style.transform=`scale(${s})`;$("#sheetWrap").style.height=(1122.5*s)+"px"}
+addEventListener("resize",fit);
+$("#print").onclick=()=>{if(!cur)return;drawSheet();$("#sheetBox").style.transform="none";print();fit()};
+
+/* ---------- OMR scanner ---------- */
+$("#file").onchange=async e=>{const f=e.target.files[0];$("#scanErr").textContent="";if(!f)return;
+ if(!cur||!cur.key.every(Boolean)){$("#scanErr").textContent="Select an exam with a complete answer key first.";return}
+ try{const bm=await createImageBitmap(f),s=900/bm.width,cv=$("#cv");cv.width=900;cv.height=Math.round(bm.height*s);
+  const ctx=cv.getContext("2d",{willReadFrequently:true});ctx.drawImage(bm,0,0,cv.width,cv.height);
+  last=omr(ctx.getImageData(0,0,cv.width,cv.height),cur);paint(ctx);
+  $("#scanOut").classList.remove("hide");$("#score").textContent=last.score+" / "+cur.n;
+  $("#scoreSub").textContent=Math.round(100*last.score/cur.n)+"%"+(last.multi?` · ${last.multi} question(s) with more than one mark`:"")+(last.blank?` · ${last.blank} blank`:"")}
+ catch(err){$("#scanErr").textContent=err.message;$("#scanOut").classList.add("hide")}};
+
+function omr(img,ex){const{width:W,height:H,data}=img,g=new Uint8Array(W*H),hist=new Array(256).fill(0);
+ for(let i=0;i<W*H;i++){const v=(data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114)|0;g[i]=v;hist[v]++}
+ let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let wb=0,sb=0,mx=0,th=128;
+ for(let t=0;t<256;t++){wb+=hist[t];if(!wb)continue;const wf=W*H-wb;if(!wf)break;sb+=t*hist[t];
+  const v=wb*wf*(sb/wb-(sum-sb)/wf)**2;if(v>mx){mx=v;th=t}}
+ th=Math.min(th,150);
+ const dark=(x,y)=>g[y*W+x]<th,seen=new Uint8Array(W*H),best={};
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(seen[i]||!dark(x,y))continue;
+  let st=[i],a=0,x0=x,x1=x,y0=y,y1=y,cx=0,cy=0;seen[i]=1;
+  while(st.length){const p=st.pop(),px=p%W,py=(p/W)|0;a++;cx+=px;cy+=py;
+   if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;
+   for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=px+dx,ny=py+dy;
+    if(nx>=0&&ny>=0&&nx<W&&ny<H&&!seen[ny*W+nx]&&dark(nx,ny)){seen[ny*W+nx]=1;st.push(ny*W+nx)}}}
+  const bw=x1-x0+1,bh=y1-y0+1;if(a<60||bw/bh<.7||bw/bh>1.4||a/(bw*bh)<.85)continue;
+  const k=(cy/a<H/2?"t":"b")+(cx/a<W/2?"l":"r");if(!best[k]||a>best[k].a)best[k]={a,x:cx/a,y:cy/a}}
+ const P=["tl","tr","bl","br"].map(k=>best[k]);if(P.some(p=>!p))throw new Error("Couldn’t find all four corner squares. Retake the photo with the whole sheet in view and less shadow.");
+ const[tl,tr,bl,br]=P,pxmm=((tr.x-tl.x)+(br.x-bl.x))/2/180,rad=2.2*pxmm;
+ const map=(x,y)=>{const u=(x-15)/180,v=(y-15)/267;return[(1-v)*((1-u)*tl.x+u*tr.x)+v*((1-u)*bl.x+u*br.x),(1-v)*((1-u)*tl.y+u*tr.y)+v*((1-u)*bl.y+u*br.y)]};
+ const frac=(cx,cy)=>{let n=0,d=0;for(let y=Math.floor(cy-rad);y<=cy+rad;y++)for(let x=Math.floor(cx-rad);x<=cx+rad;x++){
+  if((x-cx)**2+(y-cy)**2>rad*rad||x<0||y<0||x>=W||y>=H)continue;n++;if(dark(x,y))d++}return n?d/n:0};
+ const answers=[],pts=[];let score=0,multi=0,blank=0;
+ for(let q=0;q<ex.n;q++){const f=[];for(let j=0;j<ex.c;j++){const[bx,by]=bub(q,j),[px,py]=map(bx,by);f.push(frac(px,py));pts.push({q,j,px,py,r:rad})}
+  const m=f.map((v,j)=>v>.45?j:-1).filter(j=>j>=0);let a="";
+  if(m.length===1)a=L[m[0]];else if(m.length>1){a="*";multi++}else blank++;
+  answers.push(a);if(a===ex.key[q])score++}
+ return{answers,score,multi,blank,pts,corners:P}}
+function paint(ctx){const ex=cur;ctx.lineWidth=3;
+ for(const p of last.pts){const a=last.answers[p.q],isK=L[p.j]===ex.key[p.q],isA=L[p.j]===a;
+  if(isA){ctx.strokeStyle=isK?"#1F7A4D":"#C8372D";}else if(isK&&a!==ex.key[p.q]){ctx.strokeStyle="#F2C230"}else continue;
+  ctx.beginPath();ctx.arc(p.px,p.py,p.r*1.35,0,7);ctx.stroke()}
+ ctx.fillStyle="#F2C230";for(const c of last.corners){ctx.fillRect(c.x-5,c.y-5,10,10)}}
+$("#saveRes").onclick=async()=>{if(!last)return;
+ await addDoc(collection(db,"users",user.uid,"exams",cur.id,"results"),{student:$("#stuName").value.trim()||"Unnamed",answers:last.answers,score:last.score,total:cur.n,at:serverTimestamp()});
+ $("#stuName").value="";$("#scanOut").classList.add("hide");$("#file").value="";last=null};
+
+/* ---------- results + Apps Script export ---------- */
+let rows=[];
+async function loadResults(){if(!cur){$("#resList").innerHTML=`<tr><td class="mut">Select an exam first.</td></tr>`;return}
+ const s=await getDocs(query(collection(db,"users",user.uid,"exams",cur.id,"results"),orderBy("at","desc")));
+ rows=s.docs.map(d=>({id:d.id,...d.data()}));
+ $("#resList").innerHTML=`<tr><th>Student</th><th>Score</th><th></th></tr>`+(rows.length?rows.map(r=>`<tr><td>${esc(r.student)}</td><td>${r.score} / ${r.total}</td><td style="text-align:right"><button data-r="${r.id}">Delete</button></td></tr>`).join(""):`<tr><td class="mut" colspan="3">No scans saved for ${esc(cur.name)} yet.</td></tr>`);
+ $("#resList").querySelectorAll("[data-r]").forEach(b=>b.onclick=async()=>{await deleteDoc(doc(db,"users",user.uid,"exams",cur.id,"results",b.dataset.r));loadResults()})}
+$("#exportBtn").onclick=async()=>{if(!rows.length)return $("#expMsg").textContent="Nothing to export.";
+ const head=["Student","Score","Total","Percent",...Array.from({length:cur.n},(_,i)=>"Q"+(i+1))];
+ const out=[head,["ANSWER KEY","","","",...cur.key],...rows.map(r=>[r.student,r.score,r.total,Math.round(100*r.score/r.total)+"%",...r.answers])];
+ try{await fetch(APPS_SCRIPT_URL,{method:"POST",mode:"no-cors",body:JSON.stringify({secret:APPS_SCRIPT_SECRET,exam:cur.name,rows:out})});
+  $("#expMsg").textContent="Sent. Check your Google Sheet in a few seconds."}catch(e){$("#expMsg").textContent="Export failed. Check APPS_SCRIPT_URL."}};
+function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
+</script>
+</body>
+</html>
