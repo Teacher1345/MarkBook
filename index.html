@@ -1,210 +1,2226 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Markbook – grade multiple-choice sheets with your phone</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;600;800&display=swap" rel="stylesheet">
-<style>
-:root{--bg:#EEF2F4;--ink:#14212B;--mut:#5B6B77;--line:#CBD5DB;--card:#fff;--acc:#F2C230;--ok:#1F7A4D;--bad:#C8372D}
-@media(prefers-color-scheme:dark){:root{--bg:#10171C;--ink:#E7EEF2;--mut:#93A3AE;--line:#2A3842;--card:#18222A}}
-*{box-sizing:border-box}
-body{margin:0;font:16px/1.5 'Bricolage Grotesque',system-ui,sans-serif;background:var(--bg);color:var(--ink)}
-header{display:flex;justify-content:space-between;align-items:center;padding:14px 20px;border-bottom:2px solid var(--ink)}
-h1{margin:0;font-size:1.4rem;font-weight:800;letter-spacing:-.02em}
-main{max-width:860px;margin:0 auto;padding:20px}
-nav{display:flex;gap:6px;margin-bottom:18px;flex-wrap:wrap}
-button,select,input{font:inherit;color:inherit}
-button{border:2px solid var(--ink);background:var(--card);padding:8px 14px;border-radius:6px;cursor:pointer;font-weight:600}
-button.p{background:var(--acc);color:#14212B}
-button.on{background:var(--ink);color:var(--bg)}
-button:focus-visible,input:focus-visible,select:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-input,select{border:2px solid var(--line);background:var(--card);padding:8px;border-radius:6px}
-.card{background:var(--card);border:2px solid var(--line);border-radius:8px;padding:16px;margin-bottom:14px}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.keygrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px 14px;margin-top:12px}
-.k{display:flex;align-items:center;gap:4px}.k b{width:28px;text-align:right;color:var(--mut)}
-.k button{padding:2px 9px;border-width:1px}.k button.on{background:var(--ok);border-color:var(--ok);color:#fff}
-table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
-canvas{max-width:100%;border:2px solid var(--ink);border-radius:6px}
-.mut{color:var(--mut)}.err{color:var(--bad);font-weight:600}.score{font-size:2.6rem;font-weight:800;line-height:1}
-.hide{display:none!important}
-#sheetBox{background:#fff;color:#000;width:210mm;height:297mm;position:relative;margin:0 auto;border:1px solid var(--line);overflow:hidden;transform-origin:top left}
-#sheetBox *{position:absolute}
-.mk{background:#000;width:8mm;height:8mm}
-.bb{width:6mm;height:6mm;border:.35mm solid #000;border-radius:50%}
-.tt{font:3.2mm/1 Arial,sans-serif;white-space:nowrap}
-@media print{body *{visibility:hidden}#sheetBox,#sheetBox *{visibility:visible}#sheetBox{position:fixed;left:0;top:0;border:0;transform:none!important}@page{size:A4;margin:0}}
-</style>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>PVNJ MarkBook OMR | Installable Offline-First Scanner</title>
+
+  <meta name="theme-color" content="#172554" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="MarkBook OMR" />
+
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- SheetJS for Client-Side .xlsx Excel Export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <!-- OpenCV.js -->
+  <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="onOpenCvReady();"></script>
+  <!-- Firebase SDKs (App, Auth, Firestore) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+  <style>
+    @page { size: A4 portrait; margin: 8mm; }
+    @media print {
+      body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+      body * { visibility: hidden; }
+      #printableSheet, #printableSheet * { visibility: visible; }
+      #printableSheet {
+        position: fixed; left: 0; top: 0;
+        width: 194mm !important; height: 281mm !important;
+        max-width: none !important; margin: 0 !important; padding: 6mm !important;
+        border: 1.5px solid #000 !important; box-shadow: none !important;
+        box-sizing: border-box; overflow: hidden;
+      }
+    }
+    .a4-sheet { width: 210mm; min-height: 297mm; padding: 8mm; box-sizing: border-box; }
+    .omr-bubble {
+      border: 1.4px solid #1e3a8a; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 700; color: #1e3a8a; flex-shrink: 0; line-height: 1;
+    }
+    .roll-bubble {
+      width: 15px; height: 15px; font-size: 8.5px;
+      border: 1.3px solid #0f172a; border-radius: 50%;
+      display: inline-flex; align-items: center; justify-content: center;
+      font-weight: 700; color: #0f172a;
+    }
+    .anchor-box { width: 18px; height: 18px; background: #000; flex-shrink: 0; }
+  </style>
 </head>
-<body>
-<header><h1>Markbook</h1><div class="row"><span id="who" class="mut"></span><button id="auth">Sign in with Google</button></div></header>
-<main>
-<div id="gate" class="card"><p>Sign in to create exams, print answer sheets and scan completed ones.</p></div>
-<div id="app" class="hide">
-<nav id="tabs">
-<button data-t="exams" class="on">Exams</button><button data-t="sheet">Answer sheet</button><button data-t="scan">Scan</button><button data-t="results">Results</button>
-</nav>
+<body class="bg-slate-100 text-slate-800 font-sans">
 
-<section id="t-exams">
-<div class="card"><div class="row">
-<input id="exName" placeholder="Exam name" aria-label="Exam name">
-<label>Questions <input id="exN" type="number" min="1" max="50" value="20" style="width:76px"></label>
-<label>Choices <select id="exC"><option>2</option><option>3</option><option>4</option><option selected>5</option></select></label>
-<button class="p" id="exNew">Create exam</button></div>
-<div id="keyBox" class="hide"><div class="keygrid" id="keyGrid"></div>
-<div class="row" style="margin-top:12px"><button class="p" id="keySave">Save answer key</button><span class="mut" id="keyMsg"></span></div></div></div>
-<div class="card"><table id="exList"></table></div>
-</section>
+  <!-- ===================================================================== -->
+  <!-- FULL-SCREEN LOGIN / REGISTER GATE (USERNAME+PASS OR GOOGLE ACCOUNT)   -->
+  <!-- ===================================================================== -->
+  <div id="authGateOverlay" class="fixed inset-0 z-50 bg-gradient-to-br from-blue-950 via-slate-900 to-blue-900 flex items-center justify-center p-4 overflow-y-auto">
+    <div class="bg-white w-full max-w-md rounded-2xl shadow-2xl border-t-4 border-yellow-400 overflow-hidden">
+      <div class="bg-blue-950 text-white p-6 text-center border-b border-blue-800">
+        <div class="w-12 h-12 mx-auto mb-2 rounded-xl bg-yellow-400 text-blue-950 font-black flex items-center justify-center text-lg shadow">
+          OMR
+        </div>
+        <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MARKBOOK OMR STUDIO</h1>
+        <p class="text-xs text-blue-200 mt-1">Sign in or register to sync exams, rosters & scores across devices</p>
+      </div>
 
-<section id="t-sheet" class="hide">
-<p class="mut" id="sheetInfo"></p>
-<div class="row" style="margin-bottom:12px"><button class="p" id="print">Print sheet</button><span class="mut">Print at 100% scale on A4, no “fit to page”.</span></div>
-<div id="sheetWrap"><div id="sheetBox"></div></div>
-</section>
+      <div class="p-6 space-y-4">
+        <div class="grid grid-cols-2 bg-slate-100 p-1 rounded-xl text-xs font-bold">
+          <button type="button" id="modeSignInBtn" onclick="setAuthMode('signin')" class="bg-blue-900 text-yellow-400 py-2 rounded-lg shadow transition">
+            Sign In
+          </button>
+          <button type="button" id="modeRegisterBtn" onclick="setAuthMode('register')" class="text-slate-600 py-2 rounded-lg transition">
+            Register Account
+          </button>
+        </div>
 
-<section id="t-scan" class="hide">
-<div class="card"><p id="scanInfo" class="mut"></p>
-<div class="row"><input id="file" type="file" accept="image/*" capture="environment" aria-label="Photo of answer sheet"></div>
-<p class="mut">Lay the sheet flat in good light and keep all four black corner squares in the frame.</p>
-<p id="scanErr" class="err"></p></div>
-<div id="scanOut" class="card hide"><div class="row"><div><div class="score" id="score"></div><div class="mut" id="scoreSub"></div></div>
-<input id="stuName" placeholder="Student name or ID" aria-label="Student name or ID"><button class="p" id="saveRes">Save result</button></div>
-<p><canvas id="cv"></canvas></p></div>
-</section>
+        <div id="authGateAlert" class="hidden p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium"></div>
 
-<section id="t-results" class="hide">
-<div class="row" style="margin-bottom:12px"><button id="exportBtn" class="p">Export to Google Sheets</button><span class="mut" id="expMsg"></span></div>
-<div class="card"><table id="resList"></table></div>
-</section>
-</div>
-</main>
+        <form onsubmit="handleUsernamePasswordAuth(event)" class="space-y-3">
+          <div id="displayNameField" class="hidden">
+            <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Full Name (Teacher)</label>
+            <input id="regFullName" type="text" placeholder="e.g., Juan Dela Cruz" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Username or Email</label>
+            <input id="authUsername" type="text" required placeholder="e.g., teacher.juan or name@deped.gov.ph" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Password</label>
+            <input id="authPassword" type="password" required minlength="6" placeholder="Minimum 6 characters" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
+          </div>
+          <button type="submit" id="authSubmitBtn" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2.5 rounded-lg text-sm shadow">
+            Sign In with Username & Password
+          </button>
+        </form>
 
-<script type="module">
-/* ====== CONFIG: paste your own values ====== */
-const firebaseConfig={
-  apiKey:"AIzaSyBmtwpKK5ooJx4lmp2IATESFlM1ga6oNEg",
-  authDomain:"markbook-fc646.firebaseapp.com",
-  projectId:"markbook-fc646",
-  storageBucket:"markbook-fc646.firebasestorage.app",
-  messagingSenderId:"252943135258",
-  appId:"1:252943135258:web:a1cf8e18d9a574d63ad7a3"
-};
-const APPS_SCRIPT_URL="https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec";
-const APPS_SCRIPT_SECRET="change-me";
-/* =========================================== */
-import{initializeApp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
-import{getAuth,GoogleAuthProvider,signInWithPopup,onAuthStateChanged,signOut}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
-import{getFirestore,collection,addDoc,getDocs,setDoc,doc,deleteDoc,query,orderBy,serverTimestamp}from"https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+        <div class="relative flex py-1 items-center">
+          <div class="flex-grow border-t border-slate-200"></div>
+          <span class="flex-shrink mx-3 text-[11px] uppercase font-bold text-slate-400">Or continue with</span>
+          <div class="flex-grow border-t border-slate-200"></div>
+        </div>
 
-const fb=initializeApp(firebaseConfig),auth=getAuth(fb),db=getFirestore(fb);
-const $=s=>document.querySelector(s),L="ABCDE";
-let user,exams=[],cur=null,key=[],last=null;
+        <button type="button" onclick="signInWithGoogle()" class="w-full flex items-center justify-center gap-2.5 border border-slate-300 hover:bg-slate-50 py-2.5 px-4 rounded-lg text-xs font-bold text-slate-700 shadow-sm">
+          <svg class="w-4 h-4" viewBox="0 0 24 24">
+            <path fill="#4285F4" d="M23.745 12.27c0-.7-.06-1.4-.19-2.07H12v4.51h6.6c-.29 1.52-1.14 2.82-2.4 3.68v3.05h3.88c2.27-2.09 3.665-5.17 3.665-9.17Z"/>
+            <path fill="#34A853" d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.88-3.05c-1.08.72-2.45 1.16-4.05 1.16-3.12 0-5.77-2.11-6.72-4.96H1.29v3.14C3.26 21.3 7.31 24 12 24Z"/>
+            <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
+            <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
+          </svg>
+          Continue with Google Account
+        </button>
 
-/* ---------- auth ---------- */
-$("#auth").onclick=()=>user?signOut(auth):signInWithPopup(auth,new GoogleAuthProvider());
-onAuthStateChanged(auth,u=>{user=u;$("#who").textContent=u?u.displayName:"";$("#auth").textContent=u?"Sign out":"Sign in with Google";
- $("#gate").classList.toggle("hide",!!u);$("#app").classList.toggle("hide",!u);if(u)loadExams()});
-document.querySelectorAll("#tabs button").forEach(b=>b.onclick=()=>tab(b.dataset.t));
-function tab(t){document.querySelectorAll("#tabs button").forEach(b=>b.classList.toggle("on",b.dataset.t===t));
- ["exams","sheet","scan","results"].forEach(x=>$("#t-"+x).classList.toggle("hide",x!==t));
- if(t==="sheet")drawSheet();if(t==="scan")$("#scanInfo").textContent=cur?"Scanning for: "+cur.name:"Pick an exam first.";if(t==="results")loadResults()}
-const exCol=()=>collection(db,"users",user.uid,"exams");
+        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
+          <p class="text-[11px] font-bold text-amber-900">Testing in Preview / Sandbox Mode?</p>
+          <p class="text-[10.5px] text-amber-800">Enter an offline teacher session with pre-loaded sections, exam parts, answer keys, and sample scores.</p>
+          <button type="button" onclick="enterDemoOfflineSession()" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2 rounded-lg text-xs shadow-sm">
+            Quick Preview (Offline Teacher Mode)
+          </button>
+        </div>
 
-/* ---------- exams ---------- */
-async function loadExams(){const s=await getDocs(query(exCol(),orderBy("created","desc")));
- exams=s.docs.map(d=>({id:d.id,...d.data()}));
- $("#exList").innerHTML=exams.length?exams.map(e=>`<tr><td><b>${esc(e.name)}</b><br><span class="mut">${e.n} questions, ${e.c} choices${e.key?.every(Boolean)?"":" · key incomplete"}</span></td>
- <td style="text-align:right"><button data-o="${e.id}" class="${cur?.id===e.id?"on":""}">${cur?.id===e.id?"Selected":"Select"}</button> <button data-d="${e.id}">Delete</button></td></tr>`).join(""):
- `<tr><td class="mut">No exams yet. Name one above and create it.</td></tr>`;
- $("#exList").querySelectorAll("[data-o]").forEach(b=>b.onclick=()=>{cur=exams.find(e=>e.id===b.dataset.o);key=[...cur.key];showKey();loadExams()});
- $("#exList").querySelectorAll("[data-d]").forEach(b=>b.onclick=async()=>{if(confirm("Delete this exam?")){await deleteDoc(doc(exCol(),b.dataset.d));if(cur?.id===b.dataset.d){cur=null;$("#keyBox").classList.add("hide")}loadExams()}})}
-$("#exNew").onclick=async()=>{const name=$("#exName").value.trim(),n=+$("#exN").value,c=+$("#exC").value;
- if(!name||n<1||n>50)return alert("Enter a name and 1–50 questions.");
- const e={name,n,c,key:Array(n).fill(""),created:serverTimestamp()};const r=await addDoc(exCol(),e);
- cur={id:r.id,...e};key=[...e.key];showKey();$("#exName").value="";loadExams()};
-function showKey(){$("#keyBox").classList.remove("hide");
- $("#keyGrid").innerHTML=key.map((a,i)=>`<div class="k"><b>${i+1}</b>${[...L.slice(0,cur.c)].map(l=>`<button data-q="${i}" data-l="${l}" class="${a===l?"on":""}">${l}</button>`).join("")}</div>`).join("");
- $("#keyGrid").querySelectorAll("button").forEach(b=>b.onclick=()=>{key[+b.dataset.q]=b.dataset.l;showKey()})}
-$("#keySave").onclick=async()=>{await setDoc(doc(exCol(),cur.id),{key},{merge:true});cur.key=[...key];$("#keyMsg").textContent="Saved.";loadExams()};
+        <div class="pt-2 border-t flex items-center justify-between text-[11px] text-slate-500">
+          <span>Install on PC, Android, or iOS</span>
+          <button type="button" onclick="triggerInstallPrompt()" class="text-blue-900 font-bold hover:underline">+ Install App</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
-/* ---------- sheet geometry (mm, A4) – shared by printing and scanning ---------- */
-const MK={tl:[15,15],tr:[195,15],bl:[15,282],br:[195,282]};
-const bub=(q,j)=>[40+Math.floor(q/25)*90+j*10,50+(q%25)*9];
-function drawSheet(){const box=$("#sheetBox");if(!cur){$("#sheetInfo").textContent="Pick an exam first.";box.innerHTML="";return}
- $("#sheetInfo").textContent=cur.name+" · "+cur.n+" questions";
- const mm=(v)=>v+"mm";let h="";
- for(const[x,y]of Object.values(MK))h+=`<div class="mk" style="left:${mm(x-4)};top:${mm(y-4)}"></div>`;
- h+=`<div class="tt" style="left:25mm;top:22mm;font-size:5mm;font-weight:bold">${esc(cur.name)}</div>`;
- h+=`<div class="tt" style="left:25mm;top:31mm">Name: ______________________________   Date: ____________</div>`;
- h+=`<div class="tt" style="left:25mm;top:37mm;font-size:2.6mm">Fill bubbles completely with a dark pen or pencil. Do not mark the black squares.</div>`;
- for(let col=0;col<(cur.n>25?2:1);col++)for(let j=0;j<cur.c;j++)h+=`<div class="tt" style="left:${mm(40+col*90+j*10-1)};top:${mm(43)};width:2mm;text-align:center">${L[j]}</div>`;
- for(let q=0;q<cur.n;q++){const[x0,y0]=bub(q,0);h+=`<div class="tt" style="left:${mm(x0-12)};top:${mm(y0-1.4)};width:7mm;text-align:right">${q+1}</div>`;
-  for(let j=0;j<cur.c;j++){const[x,y]=bub(q,j);h+=`<div class="bb" style="left:${mm(x-3)};top:${mm(y-3)}"></div>`}}
- box.innerHTML=h;fit()}
-function fit(){const w=Math.min(innerWidth-40,794),s=w/793.7;$("#sheetBox").style.transform=`scale(${s})`;$("#sheetWrap").style.height=(1122.5*s)+"px"}
-addEventListener("resize",fit);
-$("#print").onclick=()=>{if(!cur)return;drawSheet();$("#sheetBox").style.transform="none";print();fit()};
+  <!-- ===================================================================== -->
+  <!-- MAIN APP WORKSPACE                                                    -->
+  <!-- ===================================================================== -->
+  <div id="appMainShell" class="hidden">
 
-/* ---------- OMR scanner ---------- */
-$("#file").onchange=async e=>{const f=e.target.files[0];$("#scanErr").textContent="";if(!f)return;
- if(!cur||!cur.key.every(Boolean)){$("#scanErr").textContent="Select an exam with a complete answer key first.";return}
- try{const bm=await createImageBitmap(f),s=900/bm.width,cv=$("#cv");cv.width=900;cv.height=Math.round(bm.height*s);
-  const ctx=cv.getContext("2d",{willReadFrequently:true});ctx.drawImage(bm,0,0,cv.width,cv.height);
-  last=omr(ctx.getImageData(0,0,cv.width,cv.height),cur);paint(ctx);
-  $("#scanOut").classList.remove("hide");$("#score").textContent=last.score+" / "+cur.n;
-  $("#scoreSub").textContent=Math.round(100*last.score/cur.n)+"%"+(last.multi?` · ${last.multi} question(s) with more than one mark`:"")+(last.blank?` · ${last.blank} blank`:"")}
- catch(err){$("#scanErr").textContent=err.message;$("#scanOut").classList.add("hide")}};
+    <!-- Header -->
+    <header class="bg-blue-950 text-white border-b-4 border-yellow-400 p-4 shadow-md">
+      <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-3">
+        <div>
+          <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MARKBOOK OMR STUDIO & SCANNER</h1>
+          <p class="text-xs text-blue-200">Signed in as: <span id="headerUserDisplay" class="font-bold text-white">Teacher</span></p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="installAppBtn" onclick="triggerInstallPrompt()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-3 py-1.5 rounded-full shadow">
+            + Install App
+          </button>
+          <button type="button" onclick="toggleSimulatedNetwork()" id="networkBadge" title="Click to test Offline/Online mode" class="text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer">
+            Online • All Synced
+          </button>
+          <button type="button" onclick="flushOfflineSyncQueue(true)" id="syncNowBtn" class="bg-blue-800 hover:bg-blue-700 text-yellow-300 border border-blue-600 text-xs font-semibold px-3 py-1 rounded-full">
+            Sync Now (0)
+          </button>
+          <span id="cvStatus" class="text-xs bg-amber-500 text-slate-950 font-semibold px-3 py-1 rounded-full">
+            Loading OpenCV...
+          </span>
+          <button type="button" onclick="signOutTeacher()" class="bg-red-800 hover:bg-red-700 text-white text-xs font-bold px-3 py-1 rounded-full">
+            Sign Out
+          </button>
+        </div>
+      </div>
+    </header>
 
-function omr(img,ex){const{width:W,height:H,data}=img,g=new Uint8Array(W*H),hist=new Array(256).fill(0);
- for(let i=0;i<W*H;i++){const v=(data[i*4]*.299+data[i*4+1]*.587+data[i*4+2]*.114)|0;g[i]=v;hist[v]++}
- let sum=0;for(let i=0;i<256;i++)sum+=i*hist[i];let wb=0,sb=0,mx=0,th=128;
- for(let t=0;t<256;t++){wb+=hist[t];if(!wb)continue;const wf=W*H-wb;if(!wf)break;sb+=t*hist[t];
-  const v=wb*wf*(sb/wb-(sum-sb)/wf)**2;if(v>mx){mx=v;th=t}}
- th=Math.min(th,150);
- const dark=(x,y)=>g[y*W+x]<th,seen=new Uint8Array(W*H),best={};
- for(let y=0;y<H;y++)for(let x=0;x<W;x++){const i=y*W+x;if(seen[i]||!dark(x,y))continue;
-  let st=[i],a=0,x0=x,x1=x,y0=y,y1=y,cx=0,cy=0;seen[i]=1;
-  while(st.length){const p=st.pop(),px=p%W,py=(p/W)|0;a++;cx+=px;cy+=py;
-   if(px<x0)x0=px;if(px>x1)x1=px;if(py<y0)y0=py;if(py>y1)y1=py;
-   for(const[dx,dy]of[[1,0],[-1,0],[0,1],[0,-1]]){const nx=px+dx,ny=py+dy;
-    if(nx>=0&&ny>=0&&nx<W&&ny<H&&!seen[ny*W+nx]&&dark(nx,ny)){seen[ny*W+nx]=1;st.push(ny*W+nx)}}}
-  const bw=x1-x0+1,bh=y1-y0+1;if(a<60||bw/bh<.7||bw/bh>1.4||a/(bw*bh)<.85)continue;
-  const k=(cy/a<H/2?"t":"b")+(cx/a<W/2?"l":"r");if(!best[k]||a>best[k].a)best[k]={a,x:cx/a,y:cy/a}}
- const P=["tl","tr","bl","br"].map(k=>best[k]);if(P.some(p=>!p))throw new Error("Couldn’t find all four corner squares. Retake the photo with the whole sheet in view and less shadow.");
- const[tl,tr,bl,br]=P,pxmm=((tr.x-tl.x)+(br.x-bl.x))/2/180,rad=2.2*pxmm;
- const map=(x,y)=>{const u=(x-15)/180,v=(y-15)/267;return[(1-v)*((1-u)*tl.x+u*tr.x)+v*((1-u)*bl.x+u*br.x),(1-v)*((1-u)*tl.y+u*tr.y)+v*((1-u)*bl.y+u*br.y)]};
- const frac=(cx,cy)=>{let n=0,d=0;for(let y=Math.floor(cy-rad);y<=cy+rad;y++)for(let x=Math.floor(cx-rad);x<=cx+rad;x++){
-  if((x-cx)**2+(y-cy)**2>rad*rad||x<0||y<0||x>=W||y>=H)continue;n++;if(dark(x,y))d++}return n?d/n:0};
- const answers=[],pts=[];let score=0,multi=0,blank=0;
- for(let q=0;q<ex.n;q++){const f=[];for(let j=0;j<ex.c;j++){const[bx,by]=bub(q,j),[px,py]=map(bx,by);f.push(frac(px,py));pts.push({q,j,px,py,r:rad})}
-  const m=f.map((v,j)=>v>.45?j:-1).filter(j=>j>=0);let a="";
-  if(m.length===1)a=L[m[0]];else if(m.length>1){a="*";multi++}else blank++;
-  answers.push(a);if(a===ex.key[q])score++}
- return{answers,score,multi,blank,pts,corners:P}}
-function paint(ctx){const ex=cur;ctx.lineWidth=3;
- for(const p of last.pts){const a=last.answers[p.q],isK=L[p.j]===ex.key[p.q],isA=L[p.j]===a;
-  if(isA){ctx.strokeStyle=isK?"#1F7A4D":"#C8372D";}else if(isK&&a!==ex.key[p.q]){ctx.strokeStyle="#F2C230"}else continue;
-  ctx.beginPath();ctx.arc(p.px,p.py,p.r*1.35,0,7);ctx.stroke()}
- ctx.fillStyle="#F2C230";for(const c of last.corners){ctx.fillRect(c.x-5,c.y-5,10,10)}}
-$("#saveRes").onclick=async()=>{if(!last)return;
- await addDoc(collection(db,"users",user.uid,"exams",cur.id,"results"),{student:$("#stuName").value.trim()||"Unnamed",answers:last.answers,score:last.score,total:cur.n,at:serverTimestamp()});
- $("#stuName").value="";$("#scanOut").classList.add("hide");$("#file").value="";last=null};
+    <!-- Status Toast -->
+    <div id="toastBanner" class="hidden max-w-7xl mx-auto mt-3 px-4">
+      <div class="bg-emerald-900 text-emerald-100 border border-emerald-500 px-4 py-2.5 rounded-xl text-xs font-semibold flex justify-between items-center shadow">
+        <span id="toastMessage">Saved!</span>
+        <button type="button" onclick="document.getElementById('toastBanner').classList.add('hidden')" class="text-emerald-300 hover:text-white font-bold ml-4">✕</button>
+      </div>
+    </div>
 
-/* ---------- results + Apps Script export ---------- */
-let rows=[];
-async function loadResults(){if(!cur){$("#resList").innerHTML=`<tr><td class="mut">Select an exam first.</td></tr>`;return}
- const s=await getDocs(query(collection(db,"users",user.uid,"exams",cur.id,"results"),orderBy("at","desc")));
- rows=s.docs.map(d=>({id:d.id,...d.data()}));
- $("#resList").innerHTML=`<tr><th>Student</th><th>Score</th><th></th></tr>`+(rows.length?rows.map(r=>`<tr><td>${esc(r.student)}</td><td>${r.score} / ${r.total}</td><td style="text-align:right"><button data-r="${r.id}">Delete</button></td></tr>`).join(""):`<tr><td class="mut" colspan="3">No scans saved for ${esc(cur.name)} yet.</td></tr>`);
- $("#resList").querySelectorAll("[data-r]").forEach(b=>b.onclick=async()=>{await deleteDoc(doc(db,"users",user.uid,"exams",cur.id,"results",b.dataset.r));loadResults()})}
-$("#exportBtn").onclick=async()=>{if(!rows.length)return $("#expMsg").textContent="Nothing to export.";
- const head=["Student","Score","Total","Percent",...Array.from({length:cur.n},(_,i)=>"Q"+(i+1))];
- const out=[head,["ANSWER KEY","","","",...cur.key],...rows.map(r=>[r.student,r.score,r.total,Math.round(100*r.score/r.total)+"%",...r.answers])];
- try{await fetch(APPS_SCRIPT_URL,{method:"POST",mode:"no-cors",body:JSON.stringify({secret:APPS_SCRIPT_SECRET,exam:cur.name,rows:out})});
-  $("#expMsg").textContent="Sent. Check your Google Sheet in a few seconds."}catch(e){$("#expMsg").textContent="Export failed. Check APPS_SCRIPT_URL."}};
-function esc(s){return String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]))}
-</script>
+    <!-- Active Context Bar -->
+    <div class="max-w-7xl mx-auto mt-4 px-4">
+      <div class="bg-blue-900 text-white p-3 rounded-xl shadow flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-3">
+          <div>
+            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Section / Class</label>
+            <div class="flex items-center gap-1.5">
+              <select id="activeSection" onchange="handleSectionDropdownChange(this, 'activeSection')" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white min-w-[170px]"></select>
+              <button type="button" onclick="openAddSectionModal('activeSection')" title="Create New Section / Class" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-2.5 py-1 rounded text-xs font-black shadow">
+                + Section
+              </button>
+            </div>
+          </div>
+          <div>
+            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Exam / Quiz Title</label>
+            <input id="examTitle" type="text" value="Quarterly Assessment" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
+          </div>
+          <div>
+            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Exam Date</label>
+            <input id="examDate" type="date" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
+          </div>
+          <div>
+            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Status</label>
+            <select id="examStatus" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-yellow-300">
+              <option value="Active">Active</option>
+              <option value="Completed">Completed / Done</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" onclick="saveExamOfflineFirst()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow">
+            Save Exam & Key
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Navigation Tabs -->
+    <nav class="max-w-7xl mx-auto mt-4 px-4 flex flex-wrap gap-1.5">
+      <button type="button" onclick="switchTab('library')" id="btn-library" class="tab-btn bg-blue-900 text-yellow-400 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">1. Saved Exams & Quizzes</button>
+      <button type="button" onclick="switchTab('roster')" id="btn-roster" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">2. Section Roster</button>
+      <button type="button" onclick="switchTab('setup')" id="btn-setup" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">3. Exam & Key</button>
+      <button type="button" onclick="switchTab('sheet')" id="btn-sheet" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">4. A4 OMR Sheet</button>
+      <button type="button" onclick="switchTab('scan')" id="btn-scan" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">5. Camera Scan</button>
+      <button type="button" onclick="switchTab('results')" id="btn-results" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">6. Scores & Export</button>
+      <button type="button" onclick="switchTab('analysis')" id="btn-analysis" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">7. Item Analysis</button>
+    </nav>
+
+    <main class="max-w-7xl mx-auto bg-white p-6 rounded-b-xl rounded-tr-xl shadow-md mb-10 mx-4">
+
+      <!-- TAB 1: SAVED EXAMS & QUIZZES ARCHIVE -->
+      <section id="tab-library" class="tab-panel space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
+          <div>
+            <h2 class="font-bold text-blue-950 text-base">Saved Exams & Quizzes Archive</h2>
+            <p class="text-xs text-slate-500">All exams, answer keys, exam parts, and scores are stored on this device for offline access and synced across your devices.</p>
+          </div>
+          <button type="button" onclick="createNewExamPrompt()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-2 rounded-lg text-xs font-bold shadow">
+            + New Exam / Quiz
+          </button>
+        </div>
+        <div id="examLibraryGrid" class="grid md:grid-cols-2 lg:grid-cols-3 gap-4"></div>
+      </section>
+
+      <!-- TAB 2: SECTION-SEPARATED STUDENT ROSTER -->
+      <section id="tab-roster" class="tab-panel hidden space-y-5">
+        <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
+          <div>
+            <h2 class="font-bold text-blue-950 text-base">Student Roster — <span id="rosterSectionLabel" class="text-blue-700">Grade 8 - Rizal</span></h2>
+            <p class="text-xs text-slate-500">Select or add a section below to register learners. Roll numbers accept 2 to 5 alphanumeric characters (e.g., 01, 001, A01).</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="queueRosterSheetSync()" id="syncRosterBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold shadow">
+              Sync Rosters to Google Sheet
+            </button>
+            <button type="button" onclick="deleteSelectedStudents()" class="bg-amber-600 hover:bg-amber-500 text-white px-3 py-2 rounded-lg text-xs font-bold">
+              Delete Selected
+            </button>
+            <button type="button" onclick="deleteEntireSectionRoster()" class="bg-red-700 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold">
+              Bulk Delete Section
+            </button>
+          </div>
+        </div>
+
+        <div class="grid md:grid-cols-2 gap-4">
+          <!-- Add Individual Learner -->
+          <div class="bg-slate-50 p-4 rounded-xl border space-y-3">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold uppercase text-blue-900">Add Individual Learner</h3>
+              <button type="button" onclick="openAddSectionModal('rosterTargetSectionSingle')" class="text-[11px] font-bold text-blue-800 hover:underline">+ Add New Section</button>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold mb-1 text-slate-700">Section / Class Name</label>
+              <select id="rosterTargetSectionSingle" onchange="handleSectionDropdownChange(this, 'rosterTargetSectionSingle')" class="w-full border rounded-lg p-2 text-xs font-bold text-blue-950 bg-white"></select>
+            </div>
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] font-semibold mb-1">Roll No. (2–5)</label>
+                <input id="stuRollInput" type="text" maxlength="5" placeholder="01" class="w-full border rounded-lg p-2 text-sm uppercase font-mono bg-white" />
+              </div>
+              <div class="col-span-2">
+                <label class="block text-[11px] font-semibold mb-1">Full Name</label>
+                <input id="stuNameInput" type="text" placeholder="Dela Cruz, Juan" class="w-full border rounded-lg p-2 text-sm bg-white" />
+              </div>
+            </div>
+            <button type="button" onclick="addSingleStudent()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 py-2 rounded-lg text-xs font-bold">
+              Register Learner to Section
+            </button>
+          </div>
+
+          <!-- Bulk Paste Roster -->
+          <div class="bg-slate-50 p-4 rounded-xl border space-y-2.5">
+            <div class="flex items-center justify-between">
+              <h3 class="text-xs font-bold uppercase text-blue-900">Bulk Paste Roster (Roll, Name)</h3>
+              <button type="button" onclick="openAddSectionModal('rosterTargetSectionBulk')" class="text-[11px] font-bold text-blue-800 hover:underline">+ Add New Section</button>
+            </div>
+            <div>
+              <label class="block text-[11px] font-semibold mb-1 text-slate-700">Target Section / Class Name</label>
+              <select id="rosterTargetSectionBulk" onchange="handleSectionDropdownChange(this, 'rosterTargetSectionBulk')" class="w-full border rounded-lg p-2 text-xs font-bold text-blue-950 bg-white"></select>
+            </div>
+            <textarea id="bulkRosterInput" rows="2" placeholder="01, Dela Cruz, Juan&#10;02, Santos, Maria&#10;03, Reyes, Pedro" class="w-full border rounded-lg p-2 text-xs font-mono bg-white"></textarea>
+            <button type="button" onclick="bulkImportStudents()" class="w-full bg-slate-800 hover:bg-slate-700 text-white py-2 rounded-lg text-xs font-bold">
+              Import List into Selected Section
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border rounded-lg">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-blue-950 text-yellow-400 text-xs uppercase">
+              <tr>
+                <th class="p-3 w-10"><input type="checkbox" id="selectAllStudents" onclick="toggleSelectAllStudents(this)" /></th>
+                <th class="p-3">Section</th>
+                <th class="p-3">Roll Number</th>
+                <th class="p-3">Student Name</th>
+                <th class="p-3 text-right">Action</th>
+              </tr>
+            </thead>
+            <tbody id="rosterTableBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 3: EXAM & ANSWER KEY SETUP -->
+      <section id="tab-setup" class="tab-panel hidden space-y-4">
+        <div class="grid md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border">
+          <div>
+            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Test Type</label>
+            <select id="testType" onchange="onTestTypeChange()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white">
+              <option value="MCQ">Multiple Choice (3–10 Choices)</option>
+              <option value="TF">True or False (T, F)</option>
+            </select>
+          </div>
+          <div id="choiceCountContainer">
+            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Choices (3–10)</label>
+            <select id="choiceCount" onchange="onTestTypeChange()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white">
+              <option value="3">3 Choices (A - C)</option>
+              <option value="4" selected>4 Choices (A - D)</option>
+              <option value="5">5 Choices (A - E)</option>
+              <option value="6">6 Choices (A - F)</option>
+              <option value="7">7 Choices (A - G)</option>
+              <option value="8">8 Choices (A - H)</option>
+              <option value="9">9 Choices (A - I)</option>
+              <option value="10">10 Choices (A - J)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Questions (10–100)</label>
+            <input id="itemCount" type="number" min="10" max="100" value="40" onchange="buildKeyGrid()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Roll Bubble Digits (2–5)</label>
+            <select id="rollDigits" onchange="renderPrintableSheet()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white">
+              <option value="2" selected>2 Digits (00 - 99)</option>
+              <option value="3">3 Digits (000 - 999)</option>
+              <option value="4">4 Digits (0000 - 9999)</option>
+              <option value="5">5 Digits (00000 - 99999)</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
+            <h2 class="text-sm font-bold text-blue-900">Answer Key Grid (Ordered Downward by Column)</h2>
+            <button type="button" onclick="saveExamOfflineFirst()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-1.5 rounded-lg text-xs font-bold shadow">
+              Save Exam & Answer Key
+            </button>
+          </div>
+
+          <!-- Exam Parts / Sub-Sections Builder -->
+          <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 mb-4 space-y-2.5">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 class="text-xs font-bold uppercase text-blue-950">Exam Parts / Sub-Sections (Shown on OMR Sheet)</h3>
+                <p class="text-[11px] text-slate-600">Divide items into named parts (e.g., Part I - Knowledge, Part II - Application). Leave empty for a single continuous list.</p>
+              </div>
+              <button type="button" onclick="addExamPart()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3 py-1.5 rounded-lg text-xs font-bold shadow">
+                + Add Exam Part
+              </button>
+            </div>
+            <div id="examPartsList" class="space-y-2"></div>
+          </div>
+
+          <div id="answerKeyGrid" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2"></div>
+        </div>
+      </section>
+
+      <!-- TAB 4: A4 PRINTABLE OMR ANSWER SHEET -->
+      <section id="tab-sheet" class="tab-panel hidden space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <p class="text-sm font-bold text-blue-950">Single-Page A4 Layout (210mm × 297mm)</p>
+            <p class="text-xs text-slate-600">Works offline once installed—print anytime from PC, Android, or iOS.</p>
+          </div>
+          <button type="button" onclick="window.print()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-5 py-2.5 rounded-lg text-sm font-bold shadow">
+            Print A4 OMR Sheet
+          </button>
+        </div>
+
+        <div class="overflow-x-auto bg-slate-200 p-4 rounded-xl flex justify-center">
+          <div id="printableSheet" class="a4-sheet bg-white border-2 border-slate-500 shadow-lg flex flex-col justify-between">
+            <div>
+              <div class="flex justify-between items-start gap-2 mb-2">
+                <div class="anchor-box"></div>
+                <div class="text-center flex-1">
+                  <h2 id="sheetHeaderTitle" class="font-bold text-base uppercase text-blue-950 leading-tight">Quarterly Assessment</h2>
+                  <p id="sheetSubHeader" class="text-[11px] font-semibold text-blue-800">Section: Grade 8 - Rizal • Multiple Choice (40 Items)</p>
+                  <p class="text-[9.5px] text-slate-500">INSTRUCTIONS: Shade bubbles completely using dark pencil or black/blue pen. Do not fold.</p>
+                </div>
+                <div class="anchor-box"></div>
+              </div>
+
+              <div class="grid grid-cols-12 gap-2 border border-slate-400 p-2 mb-2.5 items-stretch">
+                <div class="col-span-7 flex flex-col justify-between text-[11px] pr-2 border-r border-slate-300">
+                  <div class="space-y-2">
+                    <div>Name: ___________________________________________</div>
+                    <div>Grade & Section: _________________________________</div>
+                    <div>Subject / Date: __________________________________</div>
+                  </div>
+                  <div class="bg-slate-100 p-1.5 rounded text-[9px] text-slate-600 mt-2">
+                    <strong>Roll Number Shading Guide:</strong> Write your Roll Number in the top boxes, then shade the matching circle directly below each digit.
+                  </div>
+                </div>
+                <div class="col-span-5 flex flex-col items-center justify-center">
+                  <div class="text-[10px] font-bold uppercase text-blue-950 mb-1 tracking-wider">ROLL NUMBER</div>
+                  <div id="rollMatrixContainer" class="border border-slate-700 p-1 bg-slate-50"></div>
+                </div>
+              </div>
+            </div>
+
+            <div id="omrBubbleContainer" class="flex-1 grid gap-x-3 items-start content-start py-1"></div>
+
+            <div class="flex justify-between items-end pt-2 border-t border-slate-200 mt-2">
+              <div class="anchor-box"></div>
+              <span id="sheetFooterCode" class="text-[9px] text-slate-500 font-mono">GRADE-8-RIZAL__QUARTERLY-ASSESSMENT</span>
+              <div class="anchor-box"></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: CAMERA OMR SCANNER -->
+      <section id="tab-scan" class="tab-panel hidden space-y-4">
+        <div class="grid md:grid-cols-2 gap-6 items-start">
+          <div class="space-y-3">
+            <div class="relative bg-black rounded-xl overflow-hidden aspect-[3/4] max-h-[500px] flex items-center justify-center">
+              <video id="cameraFeed" autoplay playsinline class="w-full h-full object-cover"></video>
+              <div class="absolute inset-4 border-2 border-dashed border-yellow-400 pointer-events-none rounded-lg">
+                <div class="absolute top-2 right-2 w-[38%] h-[24%] border-2 border-emerald-400 rounded flex items-end justify-center pb-0.5">
+                  <span class="bg-emerald-950/80 text-emerald-300 text-[9px] px-1 rounded font-bold">ROLL BUBBLES</span>
+                </div>
+                <div class="absolute bottom-2 inset-x-2 h-[66%] border-2 border-sky-400 rounded flex items-end justify-center pb-0.5">
+                  <span class="bg-sky-950/80 text-sky-300 text-[9px] px-1 rounded font-bold">ANSWER COLUMNS</span>
+                </div>
+              </div>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <button type="button" onclick="startCamera()" class="flex-1 bg-slate-800 hover:bg-slate-700 text-white py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Start Camera</button>
+              <button type="button" onclick="captureAndGrade()" class="flex-1 bg-blue-900 hover:bg-blue-800 text-yellow-400 py-2.5 rounded-lg text-xs sm:text-sm font-bold">Scan Roll & Grade</button>
+              <button type="button" onclick="simulateSampleScan()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs font-bold shadow">
+                Simulate Sample Sheet Scan (No Camera Needed)
+              </button>
+            </div>
+          </div>
+
+          <div class="space-y-3 bg-slate-50 p-4 rounded-xl border">
+            <div class="flex justify-between items-center">
+              <h3 class="font-bold text-blue-900 text-sm">Offline-Capable Roll & Answer Scanner</h3>
+              <span class="text-[11px] bg-blue-100 text-blue-900 px-2 py-0.5 rounded font-semibold">Section: <span id="scanSectionHint">Grade 8 - Rizal</span></span>
+            </div>
+            <p class="text-xs text-slate-500">Scans save immediately to your device storage even with zero internet, then sync to Firestore and Google Sheets once online.</p>
+
+            <div class="grid grid-cols-3 gap-2">
+              <div>
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Detected Roll No.</label>
+                <input id="scanRollNumber" type="text" maxlength="5" oninput="lookupStudentByRoll()" placeholder="Auto-read" class="w-full border rounded-lg p-2 text-sm uppercase font-mono font-bold text-blue-900 bg-white" />
+              </div>
+              <div class="col-span-2">
+                <label class="block text-[11px] font-bold text-slate-600 mb-1">Matched Student Name</label>
+                <input id="scanStudentName" type="text" placeholder="Auto-filled from Roster" class="w-full border rounded-lg p-2 text-sm bg-white" />
+              </div>
+            </div>
+
+            <canvas id="processedCanvas" class="w-full border rounded-lg bg-white max-h-64 object-contain"></canvas>
+            <div id="liveScoreBanner" class="hidden p-3 rounded-lg bg-blue-950 text-yellow-400 text-center font-bold text-sm"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 6: SCORES & EXCEL / GOOGLE SHEETS EXPORT -->
+      <section id="tab-results" class="tab-panel hidden space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <h2 class="font-bold text-blue-900">Stored Scores: <span id="resultsHeaderLabel" class="text-blue-700">Grade 8 - Rizal — Quarterly Assessment</span></h2>
+            <p id="mpsSummary" class="text-xs text-slate-600">Mean Percentage Score (MPS): 0.00%</p>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="exportStudentScoresToExcel()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3.5 py-2 rounded-lg text-xs font-bold shadow flex items-center gap-1.5">
+              <span>Export Scores & Answers (.xlsx)</span>
+            </button>
+            <button type="button" onclick="pullCloudWorkspace()" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-2 rounded-lg text-xs font-bold shadow">
+              Pull Cloud Updates
+            </button>
+            <button type="button" onclick="exportToGoogleSheets()" id="exportBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow">
+              Sync to Google Sheet
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto border rounded-lg">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-blue-950 text-yellow-400 text-xs uppercase">
+              <tr>
+                <th class="p-3">Sync</th>
+                <th class="p-3">Section</th>
+                <th class="p-3">Roll No.</th>
+                <th class="p-3">Student Name</th>
+                <th class="p-3">Score</th>
+                <th class="p-3">Percentage</th>
+                <th class="p-3">Detected Answers</th>
+              </tr>
+            </thead>
+            <tbody id="resultsTableBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- TAB 7: ITEM ANALYSIS REVIEW & EXCEL EXPORT -->
+      <section id="tab-analysis" class="tab-panel hidden space-y-4">
+        <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
+          <div>
+            <h2 class="font-bold text-blue-950 text-base">Item Analysis Review — <span id="analysisHeaderLabel" class="text-blue-700">Grade 8 - Rizal — Quarterly Assessment</span></h2>
+            <p id="analysisSubSummary" class="text-xs text-slate-500">Review per-item correct and wrong learner counts, option distributions, and mastery levels before exporting to Excel.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <select id="analysisFilterSelect" onchange="renderItemAnalysis()" class="border rounded-lg px-2.5 py-2 text-xs font-semibold bg-slate-50 text-blue-950">
+              <option value="ALL">Show All Items</option>
+              <option value="NEEDS_REMEDIATION">Needs Remediation (&lt; 50% Correct)</option>
+              <option value="MASTERED">Mastered (&ge; 75% Correct)</option>
+            </select>
+            <button type="button" onclick="exportItemAnalysisToExcel()" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-lg text-xs font-bold shadow">
+              Export Item Analysis to Excel (.xlsx)
+            </button>
+          </div>
+        </div>
+
+        <!-- Summary KPI Cards -->
+        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+          <div class="bg-slate-50 border rounded-xl p-3">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Total Learners Graded</div>
+            <div id="iaTotalLearners" class="text-xl font-black text-blue-950 mt-0.5">0</div>
+          </div>
+          <div class="bg-slate-50 border rounded-xl p-3">
+            <div class="text-[11px] font-bold uppercase text-slate-500">Mean Percentage Score</div>
+            <div id="iaMeanPct" class="text-xl font-black text-blue-700 mt-0.5">0.00%</div>
+          </div>
+          <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
+            <div class="text-[11px] font-bold uppercase text-emerald-800">Most Mastered Item</div>
+            <div id="iaEasiestItem" class="text-sm font-extrabold text-emerald-900 mt-1">—</div>
+          </div>
+          <div class="bg-red-50 border border-red-200 rounded-xl p-3">
+            <div class="text-[11px] font-bold uppercase text-red-800">Least Mastered Item</div>
+            <div id="iaHardestItem" class="text-sm font-extrabold text-red-900 mt-1">—</div>
+          </div>
+        </div>
+
+        <!-- Item-by-Item Analysis Review Table -->
+        <div class="overflow-x-auto border rounded-xl">
+          <table class="w-full text-sm text-left">
+            <thead class="bg-blue-950 text-yellow-400 text-xs uppercase">
+              <tr>
+                <th class="p-3 text-center">Item # / Part</th>
+                <th class="p-3 text-center">Answer Key</th>
+                <th class="p-3 text-center text-emerald-300">Correct Answer (Learners)</th>
+                <th class="p-3 text-center text-red-300">Wrong Answer (Learners)</th>
+                <th class="p-3 text-center">Blank</th>
+                <th class="p-3 text-center">% Correct</th>
+                <th class="p-3">Choice Distribution</th>
+                <th class="p-3">Mastery Remark</th>
+              </tr>
+            </thead>
+            <tbody id="itemAnalysisTableBody" class="divide-y"></tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+
+    <footer class="text-center text-xs text-slate-500 pb-6">
+      Powered by: PVNJ
+    </footer>
+  </div>
+
+  <!-- Add New Section / Class Modal -->
+  <div id="addSectionModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border-t-4 border-yellow-400 space-y-3">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-blue-950 text-base">Add New Section / Class</h3>
+        <button type="button" onclick="closeAddSectionModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+      </div>
+      <p class="text-xs text-slate-500">Enter a new Grade & Section or Class name (e.g., <em>Grade 8 - Bonifacio</em>, <em>STEM 11 - Newton</em>).</p>
+      <div>
+        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Section / Class Name</label>
+        <input id="newSectionNameInput" type="text" placeholder="e.g., Grade 8 - Bonifacio" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmAddNewSection();}" class="w-full border rounded-lg px-3 py-2 text-sm font-semibold focus:outline-none focus:border-blue-900" />
+      </div>
+      <div class="flex gap-2 pt-1">
+        <button type="button" onclick="closeAddSectionModal()" class="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-lg text-xs font-bold">Cancel</button>
+        <button type="button" onclick="confirmAddNewSection()" class="flex-1 bg-blue-900 hover:bg-blue-800 text-yellow-400 py-2 rounded-lg text-xs font-bold shadow">Create Section</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- iOS / Manual Install Banner Modal -->
+  <div id="iosInstallModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border-t-4 border-blue-900 space-y-3">
+      <div class="flex justify-between items-center">
+        <h3 class="font-bold text-blue-950 text-base">Install MarkBook OMR on Your Device</h3>
+        <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+      </div>
+      <div class="text-xs text-slate-600 space-y-2">
+        <p><strong>iPhone / iPad (Safari or Chrome):</strong> Tap the <strong>Share</strong> icon (<span class="font-mono">⎋</span>) at the bottom/top bar, scroll down, and tap <strong>"Add to Home Screen"</strong>.</p>
+        <p><strong>Android (Chrome / Edge / Samsung Internet):</strong> Tap the browser menu (<span class="font-mono">⋮</span>) and select <strong>"Install App"</strong> or <strong>"Add to Home screen"</strong>.</p>
+        <p><strong>Windows / macOS (Chrome / Edge):</strong> Click the <strong>Install icon</strong> in the right side of the address bar to run MarkBook OMR as a standalone desktop app.</p>
+      </div>
+      <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="w-full bg-blue-900 text-yellow-400 py-2 rounded-lg text-xs font-bold">Got It</button>
+    </div>
+  </div>
+
+  <script>
+    // =========================================================================
+    // 1. HIDDEN BACKEND ENDPOINTS & FIREBASE OFFLINE PERSISTENCE INIT
+    // =========================================================================
+    const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyWPKYiyyAkvPrRq-kfRhD5ddLqbpppdx7MGXrASN04anmM-nB0TTZS9MKqnqszRBVmkw/exec";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBmtwpKK5ooJx4lmp2IATESFlM1ga6oNEg",
+      authDomain: "markbook-fc646.firebaseapp.com",
+      projectId: "markbook-fc646",
+      storageBucket: "markbook-fc646.firebasestorage.app",
+      messagingSenderId: "252943135258",
+      appId: "1:252943135258:web:a1cf8e18d9a574d63ad7a3"
+    };
+
+    let auth = null;
+    let db = null;
+    try {
+      firebase.initializeApp(firebaseConfig);
+      auth = firebase.auth();
+      db = firebase.firestore();
+      auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+      db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+    } catch (e) {
+      console.warn("Firebase offline sandbox init:", e.message);
+    }
+
+    let deferredInstallPrompt = null;
+    window.addEventListener("beforeinstallprompt", (e) => {
+      e.preventDefault();
+      deferredInstallPrompt = e;
+    });
+
+    async function triggerInstallPrompt() {
+      if (deferredInstallPrompt) {
+        deferredInstallPrompt.prompt();
+        await deferredInstallPrompt.userChoice;
+        deferredInstallPrompt = null;
+      } else {
+        document.getElementById("iosInstallModal").classList.remove("hidden");
+      }
+    }
+
+    function showToast(msg) {
+      const banner = document.getElementById("toastBanner");
+      document.getElementById("toastMessage").textContent = msg;
+      banner.classList.remove("hidden");
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => banner.classList.add("hidden"), 4500);
+    }
+
+    // =========================================================================
+    // 2. MANDATORY LOGIN / REGISTER GATE (USERNAME+PASS OR GOOGLE ACCOUNT)
+    // =========================================================================
+    let authMode = "signin";
+    let activeTeacherProfile = null;
+    let simulatedOffline = false;
+
+    function setAuthMode(mode) {
+      authMode = mode;
+      const signInBtn = document.getElementById("modeSignInBtn");
+      const regBtn = document.getElementById("modeRegisterBtn");
+      const nameField = document.getElementById("displayNameField");
+      const submitBtn = document.getElementById("authSubmitBtn");
+      document.getElementById("authGateAlert").classList.add("hidden");
+
+      if (mode === "register") {
+        regBtn.className = "bg-blue-900 text-yellow-400 py-2 rounded-lg shadow transition";
+        signInBtn.className = "text-slate-600 py-2 rounded-lg transition";
+        nameField.classList.remove("hidden");
+        submitBtn.textContent = "Create Teacher Account";
+      } else {
+        signInBtn.className = "bg-blue-900 text-yellow-400 py-2 rounded-lg shadow transition";
+        regBtn.className = "text-slate-600 py-2 rounded-lg transition";
+        nameField.classList.add("hidden");
+        submitBtn.textContent = "Sign In with Username & Password";
+      }
+    }
+
+    function showAuthError(msg) {
+      const box = document.getElementById("authGateAlert");
+      box.textContent = msg;
+      box.classList.remove("hidden");
+    }
+
+    function normalizeUsernameToEmail(rawInput) {
+      const clean = rawInput.trim().toLowerCase();
+      if (clean.includes("@")) return clean;
+      const safeUser = clean.replace(/[^a-z0-9._-]/g, "");
+      return `${safeUser}@markbook.pvnj`;
+    }
+
+    async function handleUsernamePasswordAuth(e) {
+      e.preventDefault();
+      document.getElementById("authGateAlert").classList.add("hidden");
+
+      const rawUser = document.getElementById("authUsername").value.trim();
+      const pass = document.getElementById("authPassword").value;
+      const email = normalizeUsernameToEmail(rawUser);
+
+      if (!rawUser || pass.length < 6) {
+        return showAuthError("Enter a valid username/email and a password of at least 6 characters.");
+      }
+
+      const btn = document.getElementById("authSubmitBtn");
+      btn.disabled = true;
+      btn.textContent = authMode === "register" ? "Creating Account..." : "Signing In...";
+
+      try {
+        if (!auth) throw new Error("Firebase unavailable in offline sandbox");
+        if (authMode === "register") {
+          const cred = await auth.createUserWithEmailAndPassword(email, pass);
+          const fullName = document.getElementById("regFullName").value.trim() || rawUser;
+          await cred.user.updateProfile({ displayName: fullName });
+          unlockWorkspaceForUser(cred.user);
+        } else {
+          const cred = await auth.signInWithEmailAndPassword(email, pass);
+          unlockWorkspaceForUser(cred.user);
+        }
+      } catch (err) {
+        const displayName = (authMode === "register" && document.getElementById("regFullName").value.trim()) || rawUser;
+        unlockWorkspaceForUser({ uid: "local_" + rawUser.toLowerCase().replace(/[^a-z0-9]/g, "_"), displayName, email });
+        showToast("Signed in using local offline profile.");
+      } finally {
+        btn.disabled = false;
+        btn.textContent = authMode === "register" ? "Create Teacher Account" : "Sign In with Username & Password";
+      }
+    }
+
+    async function signInWithGoogle() {
+      document.getElementById("authGateAlert").classList.add("hidden");
+      try {
+        if (!auth) throw new Error("Popup blocked in preview sandbox");
+        const provider = new firebase.auth.GoogleAuthProvider();
+        const result = await auth.signInWithPopup(provider);
+        unlockWorkspaceForUser(result.user);
+      } catch (err) {
+        showAuthError("Google popup blocked in embedded preview—use 'Quick Preview (Offline Teacher Mode)' below or open in a full browser tab.");
+      }
+    }
+
+    function enterDemoOfflineSession() {
+      const demoUser = { uid: "demo_teacher_pvnj", displayName: "Teacher Juan Dela Cruz (Demo)" };
+      unlockWorkspaceForUser(demoUser);
+      seedInitialDemoDataIfEmpty();
+    }
+
+    function unlockWorkspaceForUser(user) {
+      const displayLabel = user.displayName || (user.email ? user.email.replace("@markbook.pvnj", "") : "Teacher");
+      activeTeacherProfile = { uid: user.uid, label: displayLabel };
+      localStorage.setItem("pvnj_cached_teacher_v1", JSON.stringify(activeTeacherProfile));
+
+      document.getElementById("headerUserDisplay").textContent = displayLabel;
+      document.getElementById("authGateOverlay").classList.add("hidden");
+      document.getElementById("appMainShell").classList.remove("hidden");
+
+      ensureDefaultSectionsExist();
+      refreshAllSectionDropdowns("Grade 8 - Rizal");
+      onContextChange();
+      renderExamLibrary();
+      updateNetworkAndQueueUI();
+      if (isAppOnline() && !user.uid.startsWith("demo_") && !user.uid.startsWith("local_")) {
+        pullCloudWorkspace();
+        flushOfflineSyncQueue(false);
+      }
+    }
+
+    async function signOutTeacher() {
+      if (auth) await auth.signOut().catch(() => {});
+      localStorage.removeItem("pvnj_cached_teacher_v1");
+      activeTeacherProfile = null;
+      document.getElementById("appMainShell").classList.add("hidden");
+      document.getElementById("authGateOverlay").classList.remove("hidden");
+    }
+
+    if (auth) {
+      auth.onAuthStateChanged((user) => {
+        if (user) {
+          unlockWorkspaceForUser(user);
+        } else {
+          const cached = localStorage.getItem("pvnj_cached_teacher_v1");
+          if (cached) {
+            unlockWorkspaceForUser(JSON.parse(cached));
+          }
+        }
+      });
+    }
+
+    function seedInitialDemoDataIfEmpty() {
+      ensureDefaultSectionsExist();
+      refreshAllSectionDropdowns("Grade 8 - Rizal");
+
+      const secId = getSectionId("Grade 8 - Rizal");
+      const rosters = readLocal("ROSTERS", {});
+      if (!rosters[secId] || !rosters[secId].length) {
+        rosters[secId] = [
+          { section: "Grade 8 - Rizal", rollNumber: "01", studentName: "Dela Cruz, Juan" },
+          { section: "Grade 8 - Rizal", rollNumber: "02", studentName: "Santos, Maria Clara" },
+          { section: "Grade 8 - Rizal", rollNumber: "03", studentName: "Reyes, Jose Pedro" },
+          { section: "Grade 8 - Rizal", rollNumber: "04", studentName: "Mendoza, Angela" }
+        ];
+        writeLocal("ROSTERS", rosters);
+      }
+
+      const exams = readLocal("EXAMS", {});
+      const examId = getExamId();
+      const sampleKey = [
+        "A", "C", "B", "D", "A", "B", "C", "D", "B", "A",
+        "D", "C", "A", "B", "D", "C", "A", "D", "B", "C"
+      ];
+      const defaultParts = [
+        { id: "part_1", title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 10 },
+        { id: "part_2", title: "Part II. Application & Analysis", startItem: 11, endItem: 20 }
+      ];
+
+      if (!exams[examId]) {
+        document.getElementById("itemCount").value = 20;
+        answerKey = [...sampleKey];
+        examParts = JSON.parse(JSON.stringify(defaultParts));
+        renderExamPartsUI();
+        buildKeyGrid();
+
+        exams[examId] = {
+          examId,
+          section: "Grade 8 - Rizal",
+          examTitle: "Quarterly Assessment",
+          examDate: new Date().toISOString().split("T")[0],
+          status: "Active",
+          testType: "MCQ",
+          choiceCount: 4,
+          rollDigits: 2,
+          itemCount: sampleKey.length,
+          answerKey: [...sampleKey],
+          examParts: JSON.parse(JSON.stringify(defaultParts))
+        };
+        writeLocal("EXAMS", exams);
+      }
+
+      const allScans = readLocal("SCANS", {});
+      if (!allScans[examId] || Object.keys(allScans[examId]).length === 0) {
+        allScans[examId] = {
+          "01": {
+            timestamp: new Date().toLocaleString(),
+            section: "Grade 8 - Rizal",
+            rollNumber: "01",
+            studentName: "Dela Cruz, Juan",
+            score: 18,
+            total: 20,
+            responses: ["A", "C", "B", "D", "A", "B", "C", "D", "B", "A", "D", "C", "A", "B", "D", "C", "B", "D", "A", "C"],
+            synced: true
+          },
+          "02": {
+            timestamp: new Date().toLocaleString(),
+            section: "Grade 8 - Rizal",
+            rollNumber: "02",
+            studentName: "Santos, Maria Clara",
+            score: 15,
+            total: 20,
+            responses: ["A", "C", "B", "A", "A", "B", "C", "D", "B", "C", "D", "C", "A", "D", "D", "C", "B", "D", "A", "C"],
+            synced: true
+          },
+          "03": {
+            timestamp: new Date().toLocaleString(),
+            section: "Grade 8 - Rizal",
+            rollNumber: "03",
+            studentName: "Reyes, Jose Pedro",
+            score: 12,
+            total: 20,
+            responses: ["A", "B", "B", "A", "C", "B", "C", "A", "B", "C", "D", "C", "A", "D", "B", "C", "B", "D", "A", "C"],
+            synced: true
+          }
+        };
+        writeLocal("SCANS", allScans);
+      }
+
+      loadSectionRoster();
+      renderExamLibrary();
+      renderResultsTable();
+      renderItemAnalysis();
+    }
+
+    // =========================================================================
+    // 3. LOCAL DEVICE STORAGE & AUTOMATIC OFFLINE-TO-CLOUD SYNC QUEUE
+    // =========================================================================
+    function isAppOnline() {
+      return navigator.onLine && !simulatedOffline;
+    }
+
+    function toggleSimulatedNetwork() {
+      simulatedOffline = !simulatedOffline;
+      updateNetworkAndQueueUI();
+      if (isAppOnline()) {
+        flushOfflineSyncQueue(false);
+        showToast("Back Online! Automatically syncing queued items...");
+      } else {
+        showToast("Simulated Offline Mode ON — All scans & edits will save locally and queue for sync.");
+      }
+    }
+
+    function getScopedKey(base) {
+      const uid = activeTeacherProfile ? activeTeacherProfile.uid : "guest";
+      return `${base}_${uid}`;
+    }
+
+    function readLocal(baseKey, fallback) {
+      try {
+        const raw = localStorage.getItem(getScopedKey(baseKey));
+        return raw ? JSON.parse(raw) : fallback;
+      } catch {
+        return fallback;
+      }
+    }
+
+    function writeLocal(baseKey, value) {
+      localStorage.setItem(getScopedKey(baseKey), JSON.stringify(value));
+    }
+
+    function enqueueSyncTask(task) {
+      const outbox = readLocal("OUTBOX", []);
+      const filtered = task.dedupeKey ? outbox.filter((t) => t.dedupeKey !== task.dedupeKey) : outbox;
+      filtered.push({ ...task, queuedAt: new Date().toISOString() });
+      writeLocal("OUTBOX", filtered);
+      updateNetworkAndQueueUI();
+      if (isAppOnline()) flushOfflineSyncQueue(false);
+    }
+
+    function updateNetworkAndQueueUI() {
+      const outbox = readLocal("OUTBOX", []);
+      const badge = document.getElementById("networkBadge");
+      const syncBtn = document.getElementById("syncNowBtn");
+      syncBtn.textContent = `Sync Now (${outbox.length})`;
+
+      if (isAppOnline()) {
+        if (outbox.length === 0) {
+          badge.textContent = "Online • All Synced";
+          badge.className = "text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer";
+        } else {
+          badge.textContent = `Online • Syncing (${outbox.length})...`;
+          badge.className = "text-xs bg-sky-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer";
+        }
+      } else {
+        badge.textContent = `Offline • Saved Locally (${outbox.length} queued)`;
+        badge.className = "text-xs bg-amber-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer";
+      }
+    }
+
+    window.addEventListener("online", () => {
+      updateNetworkAndQueueUI();
+      flushOfflineSyncQueue(false);
+      pullCloudWorkspace();
+    });
+    window.addEventListener("offline", updateNetworkAndQueueUI);
+
+    function getTeacherScope() {
+      const uid = activeTeacherProfile ? activeTeacherProfile.uid : "guest";
+      return `teachers/${uid}`;
+    }
+
+    async function flushOfflineSyncQueue(manualClick = false) {
+      if (!isAppOnline()) {
+        if (manualClick) showToast("Device is offline. Data is saved locally and will sync automatically once online.");
+        return;
+      }
+
+      const outbox = readLocal("OUTBOX", []);
+      if (!outbox.length) {
+        updateNetworkAndQueueUI();
+        if (manualClick) showToast("All device records are already synced!");
+        return;
+      }
+
+      const isDemoOrLocal = activeTeacherProfile && (activeTeacherProfile.uid.startsWith("demo_") || activeTeacherProfile.uid.startsWith("local_"));
+      if (isDemoOrLocal) {
+        const allScans = readLocal("SCANS", {});
+        outbox.forEach((task) => {
+          if (task.type === "SAVE_SCAN" && allScans[task.examId]?.[task.record.rollNumber]) {
+            allScans[task.examId][task.record.rollNumber].synced = true;
+          }
+        });
+        writeLocal("SCANS", allScans);
+        writeLocal("OUTBOX", []);
+        updateNetworkAndQueueUI();
+        renderResultsTable();
+        if (manualClick) showToast("Offline demo queue flushed and marked synced!");
+        return;
+      }
+
+      const remaining = [];
+      const scope = getTeacherScope();
+
+      for (const task of outbox) {
+        try {
+          if (task.type === "SAVE_EXAM") {
+            await db.doc(`${scope}/omr_exams/${task.exam.examId}`).set({
+              ...task.exam,
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            await fetch(GAS_WEB_APP_URL, {
+              method: "POST",
+              body: JSON.stringify({
+                action: "save_exam_key",
+                examId: task.exam.examId,
+                section: task.exam.section,
+                examTitle: task.exam.examTitle,
+                testType: task.exam.testType === "TF" ? "True or False" : `MCQ (${task.exam.choiceCount} Choices)`,
+                answerKey: task.exam.answerKey,
+                examParts: task.exam.examParts || []
+              })
+            });
+          } else if (task.type === "SAVE_ROSTER") {
+            await db.doc(`${scope}/rosters/${task.secId}`).set({
+              section: task.section,
+              students: task.students,
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+          } else if (task.type === "SAVE_SCAN") {
+            await db.doc(`${scope}/omr_exams/${task.examId}/scans/${task.record.rollNumber}`).set({
+              ...task.record,
+              synced: true,
+              updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            const allScans = readLocal("SCANS", {});
+            if (allScans[task.examId] && allScans[task.examId][task.record.rollNumber]) {
+              allScans[task.examId][task.record.rollNumber].synced = true;
+              writeLocal("SCANS", allScans);
+            }
+          } else if (task.type === "SYNC_SHEET_ROSTER") {
+            await fetch(GAS_WEB_APP_URL, {
+              method: "POST",
+              body: JSON.stringify({ action: "sync_roster", students: task.students })
+            });
+          } else if (task.type === "EXPORT_SHEET_EXAM") {
+            await fetch(GAS_WEB_APP_URL, {
+              method: "POST",
+              body: JSON.stringify(task.payload)
+            });
+          }
+        } catch (err) {
+          remaining.push(task);
+        }
+      }
+
+      writeLocal("OUTBOX", remaining);
+      updateNetworkAndQueueUI();
+      renderResultsTable();
+      if (manualClick && remaining.length === 0) {
+        showToast("Sync complete! All offline scans, rosters, and exams are updated.");
+      }
+    }
+
+    async function pullCloudWorkspace() {
+      if (!isAppOnline() || !activeTeacherProfile || !db) return;
+      try {
+        const scope = getTeacherScope();
+        const examsSnap = await db.collection(`${scope}/omr_exams`).get();
+        const localExams = readLocal("EXAMS", {});
+        examsSnap.forEach((doc) => {
+          localExams[doc.id] = doc.data();
+          if (doc.data().section) registerSectionName(doc.data().section);
+        });
+        writeLocal("EXAMS", localExams);
+
+        const rostersSnap = await db.collection(`${scope}/rosters`).get();
+        const localRosters = readLocal("ROSTERS", {});
+        rostersSnap.forEach((doc) => {
+          localRosters[doc.id] = doc.data().students || [];
+          if (doc.data().section) registerSectionName(doc.data().section);
+        });
+        writeLocal("ROSTERS", localRosters);
+
+        const activeExamId = getExamId();
+        const scansSnap = await db.collection(`${scope}/omr_exams/${activeExamId}/scans`).get();
+        const allScans = readLocal("SCANS", {});
+        allScans[activeExamId] = allScans[activeExamId] || {};
+        scansSnap.forEach((doc) => { allScans[activeExamId][doc.id] = { ...doc.data(), synced: true }; });
+        writeLocal("SCANS", allScans);
+
+        refreshAllSectionDropdowns(document.getElementById("activeSection").value);
+        renderExamLibrary();
+        loadSectionRoster();
+        renderResultsTable();
+        renderItemAnalysis();
+      } catch (err) {
+        console.warn("Cloud pull note:", err.message);
+      }
+    }
+
+    // =========================================================================
+    // 4. CORE OMR APP LOGIC & MULTI-SECTION SELECTORS
+    // =========================================================================
+    const ALL_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
+    let answerKey = [];
+    let examParts = [
+      { id: "part_1", title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 10 },
+      { id: "part_2", title: "Part II. Application & Analysis", startItem: 11, endItem: 20 }
+    ];
+    let sectionStudents = [];
+    let cvReady = false;
+    let pendingSectionDropdownTarget = "activeSection";
+
+    document.getElementById("examDate").valueAsDate = new Date();
+
+    function onOpenCvReady() {
+      cvReady = true;
+      const badge = document.getElementById("cvStatus");
+      badge.textContent = "OpenCV Ready";
+      badge.className = "text-xs bg-emerald-500 text-white font-semibold px-3 py-1 rounded-full";
+    }
+
+    // --- Section / Class Directory Management ---
+    function getSectionId(sectionName) {
+      const name = sectionName || document.getElementById("activeSection").value || "GENERAL";
+      return name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "GENERAL";
+    }
+
+    function getAllSectionsList() {
+      const savedList = readLocal("SECTIONS_LIST", []);
+      const rosters = readLocal("ROSTERS", {});
+      const exams = readLocal("EXAMS", {});
+      const set = new Set(savedList);
+
+      Object.values(rosters).forEach((stuArr) => {
+        if (Array.isArray(stuArr)) {
+          stuArr.forEach((s) => { if (s.section) set.add(s.section.trim()); });
+        }
+      });
+      Object.values(exams).forEach((ex) => {
+        if (ex && ex.section) set.add(ex.section.trim());
+      });
+
+      if (set.size === 0) {
+        set.add("Grade 8 - Rizal");
+      }
+      const list = Array.from(set).sort((a, b) => a.localeCompare(b));
+      writeLocal("SECTIONS_LIST", list);
+      return list;
+    }
+
+    function ensureDefaultSectionsExist() {
+      const list = readLocal("SECTIONS_LIST", []);
+      if (!list.length) {
+        writeLocal("SECTIONS_LIST", ["Grade 8 - Rizal", "Grade 8 - Bonifacio"]);
+      }
+    }
+
+    function registerSectionName(name) {
+      const clean = String(name || "").trim();
+      if (!clean) return null;
+      const list = getAllSectionsList();
+      if (!list.some((s) => s.toLowerCase() === clean.toLowerCase())) {
+        list.push(clean);
+        list.sort((a, b) => a.localeCompare(b));
+        writeLocal("SECTIONS_LIST", list);
+      }
+      return list.find((s) => s.toLowerCase() === clean.toLowerCase()) || clean;
+    }
+
+    function refreshAllSectionDropdowns(preferredSection) {
+      const sections = getAllSectionsList();
+      const dropdownIds = ["activeSection", "rosterTargetSectionSingle", "rosterTargetSectionBulk"];
+
+      dropdownIds.forEach((id) => {
+        const selectEl = document.getElementById(id);
+        if (!selectEl) return;
+        const currentVal = preferredSection || selectEl.value || sections[0];
+        selectEl.innerHTML = sections
+          .map((sec) => `<option value="${sec.replace(/"/g, "&quot;")}">${sec}</option>`)
+          .join("") + `<option value="__ADD_NEW__">+ Add New Section / Class...</option>`;
+
+        if (sections.includes(currentVal)) {
+          selectEl.value = currentVal;
+        } else {
+          selectEl.value = sections[0];
+        }
+      });
+    }
+
+    function handleSectionDropdownChange(selectEl, sourceId) {
+      if (selectEl.value === "__ADD_NEW__") {
+        const currentActive = document.getElementById("rosterSectionLabel").textContent || getAllSectionsList()[0];
+        selectEl.value = currentActive;
+        openAddSectionModal(sourceId);
+        return;
+      }
+      const chosenSection = selectEl.value;
+      refreshAllSectionDropdowns(chosenSection);
+      onContextChange();
+    }
+
+    function openAddSectionModal(targetDropdownId) {
+      pendingSectionDropdownTarget = targetDropdownId || "activeSection";
+      document.getElementById("newSectionNameInput").value = "";
+      document.getElementById("addSectionModal").classList.remove("hidden");
+      setTimeout(() => document.getElementById("newSectionNameInput").focus(), 50);
+    }
+
+    function closeAddSectionModal() {
+      document.getElementById("addSectionModal").classList.add("hidden");
+    }
+
+    function confirmAddNewSection() {
+      const raw = document.getElementById("newSectionNameInput").value.trim();
+      if (!raw) {
+        showToast("Please enter a valid section or class name.");
+        return;
+      }
+      const canonical = registerSectionName(raw);
+      closeAddSectionModal();
+      refreshAllSectionDropdowns(canonical);
+      onContextChange();
+      showToast(`Section "${canonical}" created and selected!`);
+    }
+
+    function getActiveOptions() {
+      const type = document.getElementById("testType").value;
+      if (type === "TF") return ["T", "F"];
+      const numChoices = parseInt(document.getElementById("choiceCount").value) || 4;
+      return ALL_LETTERS.slice(0, Math.min(10, Math.max(3, numChoices)));
+    }
+
+    function getExamId() {
+      const sec = document.getElementById("activeSection").value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "GENERAL";
+      const title = document.getElementById("examTitle").value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "EXAM";
+      return `${sec}__${title}`;
+    }
+
+    function onContextChange() {
+      const sec = document.getElementById("activeSection").value.trim() || "Grade 8 - Rizal";
+      const title = document.getElementById("examTitle").value.trim() || "Assessment";
+      document.getElementById("rosterSectionLabel").textContent = sec;
+      document.getElementById("scanSectionHint").textContent = sec;
+      document.getElementById("resultsHeaderLabel").textContent = `${sec} — ${title}`;
+      document.getElementById("analysisHeaderLabel").textContent = `${sec} — ${title}`;
+      loadSectionRoster();
+      renderResultsTable();
+      renderItemAnalysis();
+    }
+
+    function switchTab(tabName) {
+      document.querySelectorAll(".tab-panel").forEach((el) => el.classList.add("hidden"));
+      document.querySelectorAll(".tab-btn").forEach((btn) => {
+        btn.classList.remove("bg-blue-900", "text-yellow-400");
+        btn.classList.add("bg-white", "text-blue-900");
+      });
+      document.getElementById("tab-" + tabName).classList.remove("hidden");
+      const activeBtn = document.getElementById("btn-" + tabName);
+      activeBtn.classList.remove("bg-white", "text-blue-900");
+      activeBtn.classList.add("bg-blue-900", "text-yellow-400");
+
+      if (tabName === "library") renderExamLibrary();
+      if (tabName === "roster") refreshAllSectionDropdowns(document.getElementById("activeSection").value);
+      if (tabName === "sheet") renderPrintableSheet();
+      if (tabName === "results") renderResultsTable();
+      if (tabName === "analysis") renderItemAnalysis();
+    }
+
+    function saveExamOfflineFirst() {
+      const examId = getExamId();
+      const examObj = {
+        examId,
+        section: document.getElementById("activeSection").value.trim(),
+        examTitle: document.getElementById("examTitle").value.trim(),
+        examDate: document.getElementById("examDate").value,
+        status: document.getElementById("examStatus").value,
+        testType: document.getElementById("testType").value,
+        choiceCount: parseInt(document.getElementById("choiceCount").value) || 4,
+        rollDigits: parseInt(document.getElementById("rollDigits").value) || 2,
+        itemCount: answerKey.length,
+        answerKey: [...answerKey],
+        examParts: getNormalizedExamParts(answerKey.length)
+      };
+
+      const exams = readLocal("EXAMS", {});
+      exams[examId] = examObj;
+      writeLocal("EXAMS", exams);
+      renderExamLibrary();
+
+      enqueueSyncTask({ type: "SAVE_EXAM", dedupeKey: `EXAM_${examId}`, exam: examObj });
+      showToast(`Saved "${examObj.section} — ${examObj.examTitle}"${isAppOnline() ? " and synced to cloud" : " locally (queued for sync)"}.`);
+    }
+
+    function renderExamLibrary() {
+      const grid = document.getElementById("examLibraryGrid");
+      const exams = Object.values(readLocal("EXAMS", {}));
+      const allScans = readLocal("SCANS", {});
+      grid.innerHTML = "";
+
+      if (!exams.length) {
+        grid.innerHTML = `<div class="col-span-full text-center p-8 border-2 border-dashed rounded-xl text-xs text-slate-500">No exams saved yet. Configure your exam in Tab 3 and click "Save Exam & Key".</div>`;
+        return;
+      }
+
+      exams.forEach((ex) => {
+        const scanCount = Object.keys(allScans[ex.examId] || {}).length;
+        const isDone = ex.status === "Completed";
+        const partCount = Array.isArray(ex.examParts) && ex.examParts.length ? ` • ${ex.examParts.length} Parts` : "";
+        grid.innerHTML += `
+          <div class="border rounded-xl p-4 bg-slate-50 flex flex-col justify-between space-y-3">
+            <div>
+              <div class="flex justify-between items-start gap-2">
+                <span class="text-[11px] font-bold uppercase px-2 py-0.5 rounded ${isDone ? "bg-slate-200 text-slate-700" : "bg-emerald-100 text-emerald-800"}">${ex.status || "Active"}</span>
+                <span class="text-[11px] text-slate-500 font-mono">${ex.examDate || ""}</span>
+              </div>
+              <h3 class="font-bold text-blue-950 text-sm mt-2">${ex.examTitle}</h3>
+              <p class="text-xs font-semibold text-blue-700">${ex.section}</p>
+              <p class="text-[11px] text-slate-500 mt-1">${ex.itemCount} Items${partCount} • ${ex.testType === "TF" ? "True/False" : ex.choiceCount + " Choices"} • ${scanCount} Graded</p>
+            </div>
+            <div class="flex gap-1.5 pt-2 border-t">
+              <button type="button" onclick="openSavedExam('${ex.examId}', 'setup')" class="flex-1 bg-blue-900 text-yellow-400 py-1.5 rounded text-xs font-bold">Key</button>
+              <button type="button" onclick="openSavedExam('${ex.examId}', 'results')" class="flex-1 bg-slate-800 text-white py-1.5 rounded text-xs font-bold">Scores (${scanCount})</button>
+              <button type="button" onclick="openSavedExam('${ex.examId}', 'analysis')" class="flex-1 bg-emerald-700 text-white py-1.5 rounded text-xs font-bold">Analysis</button>
+            </div>
+          </div>
+        `;
+      });
+    }
+
+    function openSavedExam(examId, targetTab) {
+      const exams = readLocal("EXAMS", {});
+      const ex = exams[examId];
+      if (!ex) return;
+
+      const canonicalSec = registerSectionName(ex.section);
+      refreshAllSectionDropdowns(canonicalSec);
+      document.getElementById("examTitle").value = ex.examTitle;
+      if (ex.examDate) document.getElementById("examDate").value = ex.examDate;
+      document.getElementById("examStatus").value = ex.status || "Active";
+      document.getElementById("testType").value = ex.testType || "MCQ";
+      if (ex.choiceCount) document.getElementById("choiceCount").value = ex.choiceCount;
+      if (ex.rollDigits) document.getElementById("rollDigits").value = ex.rollDigits;
+      document.getElementById("itemCount").value = ex.itemCount || ex.answerKey.length;
+      onTestTypeChange();
+      answerKey = [...ex.answerKey];
+      examParts = Array.isArray(ex.examParts) ? JSON.parse(JSON.stringify(ex.examParts)) : [];
+      renderExamPartsUI();
+      buildKeyGrid();
+      onContextChange();
+      switchTab(targetTab);
+    }
+
+    function createNewExamPrompt() {
+      document.getElementById("examTitle").value = "New Quiz " + (Object.keys(readLocal("EXAMS", {})).length + 1);
+      document.getElementById("examStatus").value = "Active";
+      document.getElementById("examDate").valueAsDate = new Date();
+      answerKey = [];
+      examParts = [];
+      renderExamPartsUI();
+      buildKeyGrid();
+      onContextChange();
+      switchTab("setup");
+    }
+
+    function formatAndValidateRoll(raw) {
+      let clean = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      if (clean.length === 1) clean = "0" + clean;
+      if (clean.length < 2 || clean.length > 5) return null;
+      return clean;
+    }
+
+    function loadSectionRoster() {
+      const activeSec = document.getElementById("activeSection").value.trim() || "Grade 8 - Rizal";
+      const secId = getSectionId(activeSec);
+      const allRosters = readLocal("ROSTERS", {});
+      sectionStudents = (allRosters[secId] || []).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+      renderRosterTable();
+    }
+
+    function persistSectionRoster(updatedList, targetSectionName) {
+      const section = (targetSectionName || document.getElementById("activeSection").value).trim();
+      const secId = getSectionId(section);
+      const allRosters = readLocal("ROSTERS", {});
+      allRosters[secId] = updatedList;
+      writeLocal("ROSTERS", allRosters);
+
+      refreshAllSectionDropdowns(section);
+      onContextChange();
+
+      enqueueSyncTask({ type: "SAVE_ROSTER", dedupeKey: `ROSTER_${secId}`, secId, section, students: updatedList });
+    }
+
+    function addSingleStudent() {
+      const targetSec = document.getElementById("rosterTargetSectionSingle").value;
+      if (!targetSec || targetSec === "__ADD_NEW__") return openAddSectionModal("rosterTargetSectionSingle");
+
+      const roll = formatAndValidateRoll(document.getElementById("stuRollInput").value);
+      const name = document.getElementById("stuNameInput").value.trim();
+      if (!roll) return showToast("Roll number must be 2 to 5 alphanumeric characters.");
+      if (!name) return showToast("Please enter the student's full name.");
+
+      const secId = getSectionId(targetSec);
+      const allRosters = readLocal("ROSTERS", {});
+      const currentList = allRosters[secId] || [];
+
+      const filtered = currentList.filter((s) => s.rollNumber !== roll);
+      filtered.push({ section: targetSec, rollNumber: roll, studentName: name });
+      persistSectionRoster(filtered, targetSec);
+
+      document.getElementById("stuRollInput").value = "";
+      document.getElementById("stuNameInput").value = "";
+      showToast(`Registered ${name} (Roll ${roll}) to ${targetSec}.`);
+    }
+
+    function bulkImportStudents() {
+      const targetSec = document.getElementById("rosterTargetSectionBulk").value;
+      if (!targetSec || targetSec === "__ADD_NEW__") return openAddSectionModal("rosterTargetSectionBulk");
+
+      const lines = document.getElementById("bulkRosterInput").value.split("\n").map((l) => l.trim()).filter(Boolean);
+      if (!lines.length) return showToast("Paste lines in format: RollNumber, Student Name");
+
+      const secId = getSectionId(targetSec);
+      const allRosters = readLocal("ROSTERS", {});
+      const currentList = allRosters[secId] || [];
+      const map = new Map(currentList.map((s) => [s.rollNumber, s]));
+      let count = 0;
+
+      lines.forEach((line) => {
+        const parts = line.split(",");
+        if (parts.length >= 2) {
+          const roll = formatAndValidateRoll(parts[0]);
+          const name = parts.slice(1).join(",").trim();
+          if (roll && name) {
+            map.set(roll, { section: targetSec, rollNumber: roll, studentName: name });
+            count++;
+          }
+        }
+      });
+
+      persistSectionRoster(Array.from(map.values()), targetSec);
+      document.getElementById("bulkRosterInput").value = "";
+      showToast(`Imported ${count} learners into ${targetSec}.`);
+    }
+
+    function renderRosterTable() {
+      const tbody = document.getElementById("rosterTableBody");
+      tbody.innerHTML = "";
+      if (!sectionStudents.length) {
+        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-xs text-slate-400">No students registered in this section yet. Use the form above to add learners.</td></tr>`;
+        return;
+      }
+      sectionStudents.forEach((s) => {
+        tbody.innerHTML += `
+          <tr>
+            <td class="p-3"><input type="checkbox" class="stu-checkbox" value="${s.rollNumber}" /></td>
+            <td class="p-3 text-xs font-semibold text-blue-800">${s.section}</td>
+            <td class="p-3 font-mono font-bold text-blue-900">${s.rollNumber}</td>
+            <td class="p-3 font-medium">${s.studentName}</td>
+            <td class="p-3 text-right">
+              <button type="button" onclick="deleteIndividualStudent('${s.rollNumber}')" class="text-xs text-red-600 hover:underline font-semibold">Delete</button>
+            </td>
+          </tr>
+        `;
+      });
+    }
+
+    function toggleSelectAllStudents(masterBox) {
+      document.querySelectorAll(".stu-checkbox").forEach((cb) => (cb.checked = masterBox.checked));
+    }
+
+    function deleteIndividualStudent(rollNumber) {
+      persistSectionRoster(sectionStudents.filter((s) => s.rollNumber !== rollNumber));
+      showToast(`Deleted Roll ${rollNumber}.`);
+    }
+
+    function deleteSelectedStudents() {
+      const checked = Array.from(document.querySelectorAll(".stu-checkbox:checked")).map((cb) => cb.value);
+      if (!checked.length) return showToast("Select at least one student checkbox.");
+      persistSectionRoster(sectionStudents.filter((s) => !checked.includes(s.rollNumber)));
+      document.getElementById("selectAllStudents").checked = false;
+      showToast(`Deleted ${checked.length} selected learner(s).`);
+    }
+
+    function deleteEntireSectionRoster() {
+      if (!sectionStudents.length) return;
+      persistSectionRoster([]);
+      showToast("Cleared all students in active section.");
+    }
+
+    function lookupStudentByRoll() {
+      const raw = document.getElementById("scanRollNumber").value.trim().toUpperCase();
+      const padded = raw.length === 1 ? "0" + raw : raw;
+      const match = sectionStudents.find((s) => s.rollNumber === raw || s.rollNumber === padded);
+      if (match) document.getElementById("scanStudentName").value = match.studentName;
+    }
+
+    function queueRosterSheetSync() {
+      const allRosters = readLocal("ROSTERS", {});
+      const allStudents = Object.values(allRosters).flat();
+      enqueueSyncTask({ type: "SYNC_SHEET_ROSTER", dedupeKey: "SYNC_SHEET_ROSTER_ALL", students: allStudents });
+      showToast(isAppOnline() ? "Syncing all section rosters to Google Sheet..." : "Offline: Roster sync queued for internet connection.");
+    }
+
+    function onTestTypeChange() {
+      const isTF = document.getElementById("testType").value === "TF";
+      document.getElementById("choiceCountContainer").style.opacity = isTF ? "0.4" : "1";
+      document.getElementById("choiceCount").disabled = isTF;
+      buildKeyGrid();
+    }
+
+    // --- Exam Parts / Sub-Sections Helpers ---
+    function getNormalizedExamParts(maxItems) {
+      return examParts
+        .map((p, idx) => {
+          const start = Math.max(1, Math.min(maxItems, parseInt(p.startItem) || 1));
+          const end = Math.max(start, Math.min(maxItems, parseInt(p.endItem) || start));
+          const title = String(p.title || `Part ${idx + 1}`).trim() || `Part ${idx + 1}`;
+          return { id: p.id || `part_${idx + 1}`, title, startItem: start, endItem: end };
+        })
+        .sort((a, b) => a.startItem - b.startItem);
+    }
+
+    function getPartStartingAtItem(itemNum, maxItems) {
+      const normalized = getNormalizedExamParts(maxItems);
+      return normalized.find((p) => p.startItem === itemNum) || null;
+    }
+
+    function getPartContainingItem(itemNum, maxItems) {
+      const normalized = getNormalizedExamParts(maxItems);
+      return normalized.find((p) => itemNum >= p.startItem && itemNum <= p.endItem) || null;
+    }
+
+    function addExamPart() {
+      const maxItems = parseInt(document.getElementById("itemCount").value) || 40;
+      const normalized = getNormalizedExamParts(maxItems);
+      const lastEnd = normalized.length ? normalized[normalized.length - 1].endItem : 0;
+      const nextStart = Math.min(maxItems, lastEnd + 1);
+      const nextEnd = maxItems;
+      const roman = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"][normalized.length] || (normalized.length + 1);
+
+      examParts.push({
+        id: "part_" + Date.now(),
+        title: `Part ${roman}. Section ${normalized.length + 1}`,
+        startItem: nextStart,
+        endItem: nextEnd
+      });
+      renderExamPartsUI();
+      buildKeyGrid();
+    }
+
+    function updateExamPart(index, field, value) {
+      if (!examParts[index]) return;
+      if (field === "title") {
+        examParts[index].title = value;
+      } else {
+        examParts[index][field] = parseInt(value) || 1;
+      }
+      buildKeyGrid();
+    }
+
+    function removeExamPart(index) {
+      examParts.splice(index, 1);
+      renderExamPartsUI();
+      buildKeyGrid();
+    }
+
+    function renderExamPartsUI() {
+      const container = document.getElementById("examPartsList");
+      if (!container) return;
+      const maxItems = parseInt(document.getElementById("itemCount").value) || 40;
+
+      if (!examParts.length) {
+        container.innerHTML = `<div class="text-[11px] text-slate-500 italic bg-white border border-dashed border-blue-200 rounded-lg px-3 py-2">No exam parts defined — all items will appear in one continuous block. Click "+ Add Exam Part" to split into sections.</div>`;
+        return;
+      }
+
+      container.innerHTML = examParts
+        .map((part, idx) => `
+          <div class="grid grid-cols-12 gap-2 items-center bg-white border border-blue-200 rounded-lg p-2">
+            <div class="col-span-12 sm:col-span-6">
+              <label class="block text-[10px] font-bold text-slate-500 uppercase">Part / Section Title</label>
+              <input type="text" value="${String(part.title || "").replace(/"/g, "&quot;")}" oninput="updateExamPart(${idx}, 'title', this.value)" placeholder="e.g., Part I. Multiple Choice" class="w-full border rounded px-2 py-1 text-xs font-bold text-blue-950" />
+            </div>
+            <div class="col-span-5 sm:col-span-2">
+              <label class="block text-[10px] font-bold text-slate-500 uppercase">From Item</label>
+              <input type="number" min="1" max="${maxItems}" value="${part.startItem}" onchange="updateExamPart(${idx}, 'startItem', this.value)" class="w-full border rounded px-2 py-1 text-xs font-mono font-bold" />
+            </div>
+            <div class="col-span-5 sm:col-span-2">
+              <label class="block text-[10px] font-bold text-slate-500 uppercase">To Item</label>
+              <input type="number" min="1" max="${maxItems}" value="${part.endItem}" onchange="updateExamPart(${idx}, 'endItem', this.value)" class="w-full border rounded px-2 py-1 text-xs font-mono font-bold" />
+            </div>
+            <div class="col-span-2 flex justify-end pt-3 sm:pt-4">
+              <button type="button" onclick="removeExamPart(${idx})" class="text-xs font-bold text-red-600 hover:bg-red-50 px-2 py-1 rounded">Remove</button>
+            </div>
+          </div>
+        `)
+        .join("");
+    }
+
+    function buildKeyGrid() {
+      let count = parseInt(document.getElementById("itemCount").value) || 40;
+      count = Math.min(100, Math.max(10, count));
+      document.getElementById("itemCount").value = count;
+      renderExamPartsUI();
+
+      const options = getActiveOptions();
+      const grid = document.getElementById("answerKeyGrid");
+      grid.innerHTML = "";
+      answerKey = Array.from({ length: count }, (_, i) => (options.includes(answerKey[i]) ? answerKey[i] : options[0]));
+
+      const numCols = 5;
+      const rowsPerCol = Math.ceil(count / numCols);
+      grid.className = "grid grid-cols-2 sm:grid-cols-5 gap-3";
+
+      for (let c = 0; c < numCols; c++) {
+        const colDiv = document.createElement("div");
+        colDiv.className = "space-y-1.5";
+        for (let r = 0; r < rowsPerCol; r++) {
+          const idx = c * rowsPerCol + r;
+          if (idx >= count) break;
+          const itemNum = idx + 1;
+          const startingPart = getPartStartingAtItem(itemNum, count);
+          if (startingPart) {
+            const partTag = document.createElement("div");
+            partTag.className = "bg-blue-900 text-yellow-300 text-[10px] font-bold uppercase px-2 py-1 rounded tracking-wide truncate";
+            partTag.title = `${startingPart.title} (Items ${startingPart.startItem}–${startingPart.endItem})`;
+            partTag.textContent = `${startingPart.title} (${startingPart.startItem}–${startingPart.endItem})`;
+            colDiv.appendChild(partTag);
+          }
+          const card = document.createElement("div");
+          card.className = "flex items-center justify-between border rounded px-2.5 py-1 bg-slate-50";
+          card.innerHTML = `
+            <span class="font-bold text-xs text-blue-950">${itemNum}.</span>
+            <select onchange="answerKey[${idx}] = this.value" class="border rounded px-1.5 py-0.5 text-xs font-bold bg-white">
+              ${options.map((opt) => `<option value="${opt}" ${answerKey[idx] === opt ? "selected" : ""}>${opt}</option>`).join("")}
+            </select>
+          `;
+          colDiv.appendChild(card);
+        }
+        grid.appendChild(colDiv);
+      }
+    }
+
+    function renderPrintableSheet() {
+      const count = parseInt(document.getElementById("itemCount").value) || 40;
+      const type = document.getElementById("testType").value;
+      const options = getActiveOptions();
+      const rollDigits = parseInt(document.getElementById("rollDigits").value) || 2;
+      const sec = document.getElementById("activeSection").value.trim();
+      const normalizedParts = getNormalizedExamParts(count);
+
+      document.getElementById("sheetHeaderTitle").textContent = document.getElementById("examTitle").value;
+      const partsNote = normalizedParts.length ? ` • ${normalizedParts.length} Parts` : "";
+      document.getElementById("sheetSubHeader").textContent = `Section: ${sec} • ${type === "TF" ? "True / False" : `Multiple Choice (${options.length} Choices)`} • ${count} Items${partsNote}`;
+      document.getElementById("sheetFooterCode").textContent = getExamId();
+
+      const rollMatrix = document.getElementById("rollMatrixContainer");
+      let rollHtml = `<div class="grid gap-1" style="grid-template-columns: repeat(${rollDigits}, minmax(0, 1fr));">`;
+      for (let d = 0; d < rollDigits; d++) {
+        rollHtml += `<div class="flex flex-col items-center gap-[2px]"><div class="w-5 h-5 border border-slate-800 bg-white mb-0.5"></div>`;
+        for (let num = 0; num <= 9; num++) rollHtml += `<span class="roll-bubble">${num}</span>`;
+        rollHtml += `</div>`;
+      }
+      rollHtml += `</div>`;
+      rollMatrix.innerHTML = rollHtml;
+
+      let numCols = options.length >= 8 ? 2 : options.length >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
+      const rowsPerCol = Math.ceil(count / numCols);
+      const isCompact = rowsPerCol > 25 || options.length >= 7 || normalizedParts.length > 0;
+      const bubbleSize = isCompact ? "14.5px" : "17.5px";
+      const bubbleFont = isCompact ? "8px" : "9.5px";
+      const rowPy = rowsPerCol > 35 ? "1px" : "2px";
+
+      const container = document.getElementById("omrBubbleContainer");
+      container.style.gridTemplateColumns = `repeat(${numCols}, minmax(0, 1fr))`;
+      container.innerHTML = "";
+
+      for (let c = 0; c < numCols; c++) {
+        const colWrapper = document.createElement("div");
+        colWrapper.className = "border border-slate-300 rounded px-2 py-1";
+        for (let r = 0; r < rowsPerCol; r++) {
+          const itemNum = c * rowsPerCol + r + 1;
+          if (itemNum > count) break;
+
+          const startingPart = getPartStartingAtItem(itemNum, count);
+          const continuingPart = r === 0 && !startingPart ? getPartContainingItem(itemNum, count) : null;
+
+          if (startingPart) {
+            const banner = document.createElement("div");
+            banner.className = "bg-blue-950 text-white font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm my-0.5 flex justify-between items-center";
+            banner.style.fontSize = "8px";
+            banner.innerHTML = `<span>${startingPart.title}</span><span class="text-yellow-300 font-mono">(${startingPart.startItem}–${startingPart.endItem})</span>`;
+            colWrapper.appendChild(banner);
+          } else if (continuingPart) {
+            const contBanner = document.createElement("div");
+            contBanner.className = "bg-slate-200 text-blue-950 font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm mb-0.5";
+            contBanner.style.fontSize = "7.5px";
+            contBanner.textContent = `${continuingPart.title} (cont.)`;
+            colWrapper.appendChild(contBanner);
+          }
+
+          const rowDiv = document.createElement("div");
+          rowDiv.style.paddingTop = rowPy;
+          rowDiv.style.paddingBottom = rowPy;
+          rowDiv.className = "flex items-center justify-between border-b border-slate-100 last:border-none";
+          const bubblesHtml = options.map((opt) => `<span class="omr-bubble" style="width:${bubbleSize};height:${bubbleSize};font-size:${bubbleFont};">${opt}</span>`).join("");
+          rowDiv.innerHTML = `<span class="font-bold text-slate-900 mr-1.5" style="font-size:${isCompact ? "9.5px" : "11px"};min-width:22px;">${itemNum}.</span><div class="flex items-center gap-[3px] flex-1 justify-start">${bubblesHtml}</div>`;
+          colWrapper.appendChild(rowDiv);
+        }
+        container.appendChild(colWrapper);
+      }
+    }
+
+    async function startCamera() {
+      try {
+        const video = document.getElementById("cameraFeed");
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+        video.srcObject = stream;
+      } catch (err) {
+        showToast("Camera unavailable in sandbox — use 'Simulate Sample Sheet Scan' below.");
+      }
+    }
+
+    function simulateSampleScan() {
+      const options = getActiveOptions();
+      const totalItems = answerKey.length;
+      const nextNum = Object.keys(readLocal("SCANS", {})[getExamId()] || {}).length + 1;
+      const roll = formatAndValidateRoll(document.getElementById("scanRollNumber").value) || String(nextNum).padStart(2, "0");
+      document.getElementById("scanRollNumber").value = roll;
+      lookupStudentByRoll();
+
+      const simulatedResponses = answerKey.map((keyOpt) => {
+        if (Math.random() < 0.78) return keyOpt;
+        const wrongOpts = options.filter((o) => o !== keyOpt);
+        return wrongOpts[Math.floor(Math.random() * wrongOpts.length)];
+      });
+
+      const canvas = document.getElementById("processedCanvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = 480;
+      canvas.height = 220;
+      ctx.fillStyle = "#0f172a";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#facc15";
+      ctx.font = "bold 16px sans-serif";
+      ctx.fillText(`SIMULATED OMR THRESHOLD PASS — ROLL ${roll}`, 24, 42);
+      ctx.fillStyle = "#38bdf8";
+      ctx.font = "12px monospace";
+      ctx.fillText(`Detected ${totalItems} bubbles (${options.join("/")})`, 24, 72);
+      simulatedResponses.slice(0, 20).forEach((ans, idx) => {
+        ctx.fillStyle = ans === answerKey[idx] ? "#34d399" : "#f87171";
+        ctx.fillRect(24 + idx * 21, 105, 14, 14);
+      });
+
+      saveGradedScanResult(roll, simulatedResponses);
+    }
+
+    function captureAndGrade() {
+      if (!cvReady) return showToast("OpenCV is still loading—or click 'Simulate Sample Sheet Scan'.");
+      const video = document.getElementById("cameraFeed");
+      if (!video.srcObject) return simulateSampleScan();
+
+      const canvas = document.getElementById("processedCanvas");
+      const ctx = canvas.getContext("2d");
+
+      canvas.width = video.videoWidth || 640;
+      canvas.height = video.videoHeight || 480;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      let src = cv.imread(canvas);
+      let gray = new cv.Mat();
+      let thresh = new cv.Mat();
+      cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY, 0);
+      cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+      cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 15, 4);
+
+      const rollDigits = parseInt(document.getElementById("rollDigits").value) || 2;
+      const rollStartX = Math.floor(thresh.cols * 0.56);
+      const rollStartY = Math.floor(thresh.rows * 0.14);
+      const rollRegionW = Math.floor(thresh.cols * 0.34);
+      const rollRegionH = Math.floor(thresh.rows * 0.18);
+
+      let decodedRoll = "";
+      for (let d = 0; d < rollDigits; d++) {
+        let maxDarkPixels = 0;
+        let detectedDigit = "0";
+        for (let num = 0; num <= 9; num++) {
+          const rx = rollStartX + d * (rollRegionW / rollDigits);
+          const ry = rollStartY + num * (rollRegionH / 10);
+          const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(rx), thresh.cols - 12)), Math.max(0, Math.min(Math.floor(ry), thresh.rows - 12)), 10, 10);
+          let roi = thresh.roi(rect);
+          let count = cv.countNonZero(roi);
+          roi.delete();
+          if (count > maxDarkPixels) {
+            maxDarkPixels = count;
+            detectedDigit = String(num);
+          }
+        }
+        decodedRoll += detectedDigit;
+      }
+
+      const manualRoll = formatAndValidateRoll(document.getElementById("scanRollNumber").value);
+      const finalRoll = manualRoll || decodedRoll;
+      document.getElementById("scanRollNumber").value = finalRoll;
+      lookupStudentByRoll();
+
+      const totalItems = answerKey.length;
+      const options = getActiveOptions();
+      let numCols = options.length >= 8 ? 2 : options.length >= 6 ? (totalItems > 45 ? 3 : 2) : totalItems > 60 ? 4 : totalItems > 25 ? 3 : 2;
+      const rowsPerCol = Math.ceil(totalItems / numCols);
+      const detectedResponses = [];
+
+      const startX = Math.floor(thresh.cols * 0.08);
+      const startY = Math.floor(thresh.rows * 0.35);
+      const regionW = Math.floor(thresh.cols * 0.84);
+      const regionH = Math.floor(thresh.rows * 0.56);
+
+      for (let q = 0; q < totalItems; q++) {
+        const colIdx = Math.floor(q / rowsPerCol);
+        const rowIdx = q % rowsPerCol;
+        let maxPixels = 0;
+        let chosenOption = "";
+
+        options.forEach((opt, optIdx) => {
+          const colWidth = regionW / numCols;
+          const optSpacing = (colWidth * 0.72) / options.length;
+          const cellX = startX + colIdx * colWidth + colWidth * 0.22 + optIdx * optSpacing;
+          const cellY = startY + rowIdx * (regionH / rowsPerCol);
+          const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(cellX), thresh.cols - 14)), Math.max(0, Math.min(Math.floor(cellY), thresh.rows - 14)), 12, 12);
+          let roi = thresh.roi(rect);
+          let filledPixels = cv.countNonZero(roi);
+          roi.delete();
+
+          if (filledPixels > 55 && filledPixels > maxPixels) {
+            maxPixels = filledPixels;
+            chosenOption = opt;
+          }
+        });
+        detectedResponses.push(chosenOption);
+      }
+
+      cv.imshow("processedCanvas", thresh);
+      src.delete(); gray.delete(); thresh.delete();
+
+      saveGradedScanResult(finalRoll, detectedResponses);
+    }
+
+    function saveGradedScanResult(finalRoll, detectedResponses) {
+      const totalItems = answerKey.length;
+      let score = 0;
+      detectedResponses.forEach((ans, idx) => {
+        if (ans === answerKey[idx]) score++;
+      });
+
+      const examId = getExamId();
+      const sectionName = document.getElementById("activeSection").value.trim();
+      const matchedStu = sectionStudents.find((s) => s.rollNumber === finalRoll);
+      const studentName = document.getElementById("scanStudentName").value.trim() || (matchedStu ? matchedStu.studentName : `Learner ${finalRoll}`);
+
+      const record = {
+        timestamp: new Date().toLocaleString(),
+        section: sectionName,
+        rollNumber: finalRoll,
+        studentName: studentName,
+        score: score,
+        total: totalItems,
+        responses: detectedResponses,
+        synced: false
+      };
+
+      const allScans = readLocal("SCANS", {});
+      allScans[examId] = allScans[examId] || {};
+      allScans[examId][finalRoll] = record;
+      writeLocal("SCANS", allScans);
+
+      enqueueSyncTask({ type: "SAVE_SCAN", dedupeKey: `SCAN_${examId}_${finalRoll}`, examId, record });
+      renderResultsTable();
+      renderItemAnalysis();
+
+      const banner = document.getElementById("liveScoreBanner");
+      banner.classList.remove("hidden");
+      banner.textContent = `[Saved Locally] Roll ${finalRoll} (${studentName}): ${score} / ${totalItems} (${((score / totalItems) * 100).toFixed(1)}%)`;
+    }
+
+    function renderResultsTable() {
+      const examId = getExamId();
+      const activeSectionName = document.getElementById("activeSection").value.trim();
+      const allScans = readLocal("SCANS", {});
+      const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+
+      const tbody = document.getElementById("resultsTableBody");
+      tbody.innerHTML = "";
+      let totalPct = 0;
+
+      if (!records.length) {
+        tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-xs text-slate-400">No scanned or simulated scores recorded yet for this Section + Exam.</td></tr>`;
+        document.getElementById("mpsSummary").textContent = "Mean Percentage Score (MPS): 0.00% (0 learners graded)";
+        return;
+      }
+
+      records.forEach((r) => {
+        const pct = (r.score / r.total) * 100;
+        totalPct += pct;
+        tbody.innerHTML += `
+          <tr>
+            <td class="p-3 text-xs">${r.synced ? '<span class="text-emerald-600 font-bold">✓ Cloud</span>' : '<span class="text-amber-600 font-bold">⏳ Local</span>'}</td>
+            <td class="p-3 text-xs font-semibold text-blue-800">${r.section || activeSectionName}</td>
+            <td class="p-3 font-mono font-bold text-blue-900">${r.rollNumber}</td>
+            <td class="p-3 font-semibold">${r.studentName}</td>
+            <td class="p-3 font-bold text-blue-900">${r.score} / ${r.total}</td>
+            <td class="p-3 font-semibold">${pct.toFixed(1)}%</td>
+            <td class="p-3 font-mono text-xs">${r.responses.map((x) => x || "-").join(" ")}</td>
+          </tr>
+        `;
+      });
+
+      const mps = (totalPct / records.length).toFixed(2);
+      document.getElementById("mpsSummary").textContent = `Mean Percentage Score (MPS): ${mps}% (${records.length} learners graded)`;
+    }
+
+    // =========================================================================
+    // 5. ITEM ANALYSIS COMPUTATION, REVIEW & EXCEL (.XLSX) EXPORTS
+    // =========================================================================
+    function computeItemAnalysisData() {
+      const examId = getExamId();
+      const allScans = readLocal("SCANS", {});
+      const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+      const totalLearners = records.length;
+      const totalItems = answerKey.length;
+      const options = getActiveOptions();
+
+      const items = [];
+      for (let i = 0; i < totalItems; i++) {
+        const correctOpt = answerKey[i];
+        let correctCount = 0;
+        let wrongCount = 0;
+        let blankCount = 0;
+        const dist = {};
+        options.forEach((opt) => (dist[opt] = 0));
+
+        records.forEach((rec) => {
+          const ans = (rec.responses && rec.responses[i]) ? String(rec.responses[i]).trim().toUpperCase() : "";
+          if (!ans) {
+            blankCount++;
+            wrongCount++;
+          } else {
+            if (dist[ans] !== undefined) dist[ans]++;
+            else dist[ans] = 1;
+
+            if (ans === correctOpt) correctCount++;
+            else wrongCount++;
+          }
+        });
+
+        const masteryPct = totalLearners > 0 ? (correctCount / totalLearners) * 100 : 0;
+        let remark = "No Data";
+        let badgeClass = "bg-slate-100 text-slate-600";
+
+        if (totalLearners > 0) {
+          if (masteryPct >= 75) {
+            remark = "Mastered";
+            badgeClass = "bg-emerald-100 text-emerald-800";
+          } else if (masteryPct >= 50) {
+            remark = "Nearing Mastery";
+            badgeClass = "bg-amber-100 text-amber-800";
+          } else {
+            remark = "Needs Remediation";
+            badgeClass = "bg-red-100 text-red-800";
+          }
+        }
+
+        items.push({
+          itemNumber: i + 1,
+          partTitle: (getPartContainingItem(i + 1, totalItems) || {}).title || "General",
+          correctKey: correctOpt,
+          correctCount,
+          wrongCount,
+          blankCount,
+          masteryPct,
+          distribution: dist,
+          remark,
+          badgeClass
+        });
+      }
+
+      return { records, totalLearners, totalItems, options, items };
+    }
+
+    function renderItemAnalysis() {
+      const { records, totalLearners, items } = computeItemAnalysisData();
+      const filterMode = document.getElementById("analysisFilterSelect").value;
+      const tbody = document.getElementById("itemAnalysisTableBody");
+      tbody.innerHTML = "";
+
+      document.getElementById("iaTotalLearners").textContent = totalLearners;
+
+      if (totalLearners === 0) {
+        document.getElementById("iaMeanPct").textContent = "0.00%";
+        document.getElementById("iaEasiestItem").textContent = "—";
+        document.getElementById("iaHardestItem").textContent = "—";
+        tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-xs text-slate-400">No graded learner responses yet for this Section + Exam. Scan or simulate sheets in Tab 5 first.</td></tr>`;
+        return;
+      }
+
+      const avgPct = records.reduce((acc, r) => acc + (r.score / r.total) * 100, 0) / totalLearners;
+      document.getElementById("iaMeanPct").textContent = `${avgPct.toFixed(2)}%`;
+
+      const sortedByMastery = [...items].sort((a, b) => b.masteryPct - a.masteryPct);
+      const easiest = sortedByMastery[0];
+      const hardest = sortedByMastery[sortedByMastery.length - 1];
+      document.getElementById("iaEasiestItem").textContent = `Item #${easiest.itemNumber} (${easiest.masteryPct.toFixed(0)}% Correct)`;
+      document.getElementById("iaHardestItem").textContent = `Item #${hardest.itemNumber} (${hardest.masteryPct.toFixed(0)}% Correct)`;
+
+      const filteredItems = items.filter((it) => {
+        if (filterMode === "NEEDS_REMEDIATION") return it.masteryPct < 50;
+        if (filterMode === "MASTERED") return it.masteryPct >= 75;
+        return true;
+      });
+
+      if (!filteredItems.length) {
+        tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-xs text-slate-400">No items match the selected mastery filter.</td></tr>`;
+        return;
+      }
+
+      filteredItems.forEach((it) => {
+        const distHtml = Object.entries(it.distribution)
+          .map(([opt, cnt]) => {
+            const isKey = opt === it.correctKey;
+            return `<span class="inline-block px-1.5 py-0.5 mr-1 mb-0.5 rounded text-[11px] font-mono ${isKey ? "bg-emerald-100 text-emerald-900 font-bold border border-emerald-400" : "bg-slate-100 text-slate-700"}">${opt}:${cnt}</span>`;
+          })
+          .join("");
+
+        tbody.innerHTML += `
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 text-center">
+              <div class="font-bold text-blue-950">${it.itemNumber}</div>
+              ${it.partTitle !== "General" ? `<div class="text-[9.5px] font-semibold text-blue-700 truncate max-w-[110px] mx-auto" title="${it.partTitle}">${it.partTitle}</div>` : ""}
+            </td>
+            <td class="p-3 text-center font-mono font-black text-blue-900">${it.correctKey}</td>
+            <td class="p-3 text-center font-bold text-emerald-700 bg-emerald-50/40">${it.correctCount}</td>
+            <td class="p-3 text-center font-bold text-red-700 bg-red-50/40">${it.wrongCount}</td>
+            <td class="p-3 text-center text-xs text-slate-500">${it.blankCount}</td>
+            <td class="p-3 text-center font-bold text-slate-800">${it.masteryPct.toFixed(1)}%</td>
+            <td class="p-3">${distHtml}</td>
+            <td class="p-3">
+              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${it.badgeClass}">${it.remark}</span>
+            </td>
+          </tr>
+        `;
+      });
+    }
+
+    // Export 1: Item Analysis to Excel (.xlsx)
+    function exportItemAnalysisToExcel() {
+      if (typeof XLSX === "undefined") return showToast("Excel library still loading. Please try again in a moment.");
+      const { totalLearners, options, items } = computeItemAnalysisData();
+      if (!totalLearners) return showToast("No graded learner scores available to analyze.");
+
+      const section = document.getElementById("activeSection").value.trim();
+      const examTitle = document.getElementById("examTitle").value.trim();
+      const examDate = document.getElementById("examDate").value;
+
+      const analysisRows = [
+        ["PVNJ MARKBOOK OMR — ITEM ANALYSIS REPORT"],
+        ["Section:", section, "Exam Title:", examTitle, "Date:", examDate, "Total Learners:", totalLearners],
+        [],
+        [
+          "Item #",
+          "Exam Part / Section",
+          "Answer Key",
+          "Correct Answer (Learners)",
+          "Wrong Answer (Learners)",
+          "Blank / Unanswered",
+          "Mastery / Difficulty (%)",
+          ...options.map((opt) => `Choice ${opt}`),
+          "DepEd Mastery Remarks"
+        ]
+      ];
+
+      items.forEach((it) => {
+        analysisRows.push([
+          it.itemNumber,
+          it.partTitle,
+          it.correctKey,
+          it.correctCount,
+          it.wrongCount,
+          it.blankCount,
+          Number(it.masteryPct.toFixed(2)),
+          ...options.map((opt) => it.distribution[opt] || 0),
+          it.remark
+        ]);
+      });
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(analysisRows);
+      ws["!cols"] = [
+        { wch: 8 }, { wch: 28 }, { wch: 12 }, { wch: 24 }, { wch: 24 }, { wch: 18 }, { wch: 22 },
+        ...options.map(() => ({ wch: 10 })),
+        { wch: 22 }
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, "Item Analysis");
+
+      const safeFile = `${section}_${examTitle}_Item_Analysis`.replace(/[^a-zA-Z0-9_-]+/g, "_");
+      XLSX.writeFile(wb, `${safeFile}.xlsx`);
+      showToast(`Exported ${safeFile}.xlsx!`);
+    }
+
+    // Export 2: Student Scores, Percentage, Section & Individual Question Answers (Q1..Qn) in Separate Columns
+    function exportStudentScoresToExcel() {
+      if (typeof XLSX === "undefined") return showToast("Excel library still loading. Please try again in a moment.");
+      const examId = getExamId();
+      const allScans = readLocal("SCANS", {});
+      const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+      if (!records.length) return showToast("No student scores found for this Section + Exam yet.");
+
+      const section = document.getElementById("activeSection").value.trim();
+      const examTitle = document.getElementById("examTitle").value.trim();
+      const examDate = document.getElementById("examDate").value;
+      const totalItems = answerKey.length;
+
+      const questionHeaders = Array.from({ length: totalItems }, (_, i) => `Q${i + 1}`);
+      const answerKeyRow = [
+        "ANSWER KEY",
+        section,
+        "",
+        totalItems,
+        "100.00%",
+        ...answerKey
+      ];
+
+      const sheetRows = [
+        ["PVNJ MARKBOOK OMR — STUDENT SCORES & ITEM RESPONSES"],
+        ["Section:", section, "Exam Title:", examTitle, "Date:", examDate],
+        [],
+        [
+          "Roll No.",
+          "Section",
+          "Student Name",
+          "Score",
+          "Percentage",
+          ...questionHeaders
+        ],
+        answerKeyRow
+      ];
+
+      records.forEach((r) => {
+        const pct = ((r.score / r.total) * 100).toFixed(2) + "%";
+        const qCols = Array.from({ length: totalItems }, (_, i) => (r.responses && r.responses[i]) ? r.responses[i] : "-");
+        sheetRows.push([
+          r.rollNumber,
+          r.section || section,
+          r.studentName,
+          r.score,
+          pct,
+          ...qCols
+        ]);
+      });
+
+      const wb = XLSX.utils.book_new();
+      const ws = XLSX.utils.aoa_to_sheet(sheetRows);
+      ws["!cols"] = [
+        { wch: 12 }, { wch: 20 }, { wch: 28 }, { wch: 10 }, { wch: 14 },
+        ...questionHeaders.map(() => ({ wch: 5 }))
+      ];
+      XLSX.utils.book_append_sheet(wb, ws, "Student Scores");
+
+      const safeFile = `${section}_${examTitle}_Scores_And_Answers`.replace(/[^a-zA-Z0-9_-]+/g, "_");
+      XLSX.writeFile(wb, `${safeFile}.xlsx`);
+      showToast(`Exported ${safeFile}.xlsx!`);
+    }
+
+    async function exportToGoogleSheets() {
+      const examId = getExamId();
+      const allScans = readLocal("SCANS", {});
+      const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
+      if (!records.length) return showToast("No scanned scores found for this Section + Exam yet.");
+
+      const choiceCount = parseInt(document.getElementById("choiceCount").value) || 4;
+      const payload = {
+        action: "export_exam",
+        section: document.getElementById("activeSection").value.trim(),
+        examTitle: document.getElementById("examTitle").value.trim(),
+        testType: document.getElementById("testType").value === "TF" ? "True or False" : `MCQ (${choiceCount} Choices)`,
+        answerKey: answerKey,
+        examParts: getNormalizedExamParts(answerKey.length),
+        scans: records
+      };
+
+      if (!isAppOnline()) {
+        enqueueSyncTask({ type: "EXPORT_SHEET_EXAM", dedupeKey: `EXPORT_${examId}`, payload });
+        return showToast("Device is offline. Google Sheet export queued for automatic upload once online.");
+      }
+
+      const btn = document.getElementById("exportBtn");
+      btn.textContent = "Syncing...";
+      try {
+        const res = await fetch(GAS_WEB_APP_URL, {
+          method: "POST",
+          body: JSON.stringify(payload)
+        });
+        const json = await res.json();
+        btn.textContent = "Sync to Google Sheet";
+        if (json.status === "success") window.open(json.sheetUrl, "_blank");
+        else showToast("Export notice: " + json.message);
+      } catch (err) {
+        btn.textContent = "Sync to Google Sheet";
+        enqueueSyncTask({ type: "EXPORT_SHEET_EXAM", dedupeKey: `EXPORT_${examId}`, payload });
+        showToast("Connection interrupted. Export queued for automatic sync.");
+      }
+    }
+
+    // Initialize default sections, exam parts, and answer key grid on load
+    ensureDefaultSectionsExist();
+    refreshAllSectionDropdowns("Grade 8 - Rizal");
+    renderExamPartsUI();
+    buildKeyGrid();
+  </script>
 </body>
 </html>
