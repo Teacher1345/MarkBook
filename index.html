@@ -5,17 +5,34 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
   <title>MarkBook</title>
 
+  <!-- PWA Manifest & Cross-Platform Install Meta Tags -->
   <meta name="theme-color" content="#172554" />
+  <meta name="application-name" content="MarkBook" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="MarkBook" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23172554'/%3E%3Ccircle cx='256' cy='256' r='160' fill='none' stroke='%23facc15' stroke-width='36'/%3E%3Ccircle cx='256' cy='256' r='88' fill='%23facc15'/%3E%3C/svg%3E" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23172554'/%3E%3Ccircle cx='256' cy='256' r='160' fill='none' stroke='%23facc15' stroke-width='36'/%3E%3Ccircle cx='256' cy='256' r='88' fill='%23facc15'/%3E%3C/svg%3E" />
 
   <script src="https://cdn.tailwindcss.com"></script>
-  <!-- SheetJS for Client-Side .xlsx Excel Export -->
-  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+
+  <!-- Pre-register OpenCV callback safely before async script load -->
+  <script>
+    window.__cvLoadedEarly = false;
+    function onOpenCvReady() {
+      window.__cvLoadedEarly = true;
+      const badge = document.getElementById("cvStatus");
+      if (badge) {
+        badge.textContent = "OpenCV Ready";
+        badge.className = "text-xs bg-emerald-500 text-white font-semibold px-3 py-1 rounded-full";
+      }
+    }
+  </script>
   <!-- OpenCV.js -->
   <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="onOpenCvReady();"></script>
+  <!-- SheetJS for Native Excel (.xlsx) Export -->
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <!-- Firebase SDKs (App, Auth, Firestore) -->
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
@@ -52,6 +69,9 @@
 </head>
 <body class="bg-slate-100 text-slate-800 font-sans">
 
+  <!-- Toast Notification Banner (Replaces alert) -->
+  <div id="toastBanner" class="hidden fixed bottom-5 right-5 z-[60] max-w-sm bg-blue-950 text-yellow-300 border-l-4 border-yellow-400 px-4 py-3 rounded-xl shadow-2xl text-xs font-semibold transition-all"></div>
+
   <!-- ===================================================================== -->
   <!-- FULL-SCREEN LOGIN / REGISTER GATE (USERNAME+PASS OR GOOGLE ACCOUNT)   -->
   <!-- ===================================================================== -->
@@ -62,7 +82,7 @@
           MB
         </div>
         <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
-        <p class="text-xs text-blue-200 mt-1">Sign in or register to sync exams, rosters & scores across devices</p>
+        <p class="text-xs text-blue-200 mt-1">Sign in or register to sync exams, rosters &amp; scores across devices</p>
       </div>
 
       <div class="p-6 space-y-4">
@@ -91,7 +111,7 @@
             <input id="authPassword" type="password" required minlength="6" placeholder="Minimum 6 characters" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
           </div>
           <button type="submit" id="authSubmitBtn" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2.5 rounded-lg text-sm shadow">
-            Sign In with Username & Password
+            Sign In with Username &amp; Password
           </button>
         </form>
 
@@ -111,24 +131,20 @@
           Continue with Google Account
         </button>
 
-        <div class="bg-amber-50 border border-amber-200 rounded-xl p-3 space-y-1.5">
-          <p class="text-[11px] font-bold text-amber-900">Testing in Preview / Sandbox Mode?</p>
-          <p class="text-[10.5px] text-amber-800">Enter an offline teacher session with pre-loaded sections, exam parts, answer keys, and sample scores.</p>
-          <button type="button" onclick="enterDemoOfflineSession()" class="w-full bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold py-2 rounded-lg text-xs shadow-sm">
-            Quick Preview (Offline Teacher Mode)
-          </button>
-        </div>
+        <button type="button" onclick="enterOfflineDemoMode()" class="w-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold py-2 rounded-lg text-xs transition">
+          Quick Preview (Offline Teacher Mode)
+        </button>
 
         <div class="pt-2 border-t flex items-center justify-between text-[11px] text-slate-500">
-          <span>Install on Windows, Android, or iOS</span>
-          <button type="button" onclick="openInstallHubModal()" class="text-blue-900 font-bold hover:underline">+ Install App (.exe / .apk / iOS)</button>
+          <span>Install on Windows PC (.exe), Android (.apk), or iOS</span>
+          <button type="button" onclick="openInstallCenter()" class="text-blue-900 font-bold hover:underline">+ Install App</button>
         </div>
       </div>
     </div>
   </div>
 
   <!-- ===================================================================== -->
-  <!-- MAIN APP WORKSPACE                                                    -->
+  <!-- MAIN APP WORKSPACE (HIDDEN UNTIL USER IS AUTHENTICATED)               -->
   <!-- ===================================================================== -->
   <div id="appMainShell" class="hidden">
 
@@ -140,12 +156,12 @@
           <p class="text-xs text-blue-200">Signed in as: <span id="headerUserDisplay" class="font-bold text-white">Teacher</span></p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <button type="button" id="installAppBtn" onclick="openInstallHubModal()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-3 py-1.5 rounded-full shadow">
+          <button type="button" id="installAppBtn" onclick="openInstallCenter()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-3 py-1.5 rounded-full shadow">
             + Install App (.exe / .apk / iOS)
           </button>
-          <button type="button" onclick="toggleSimulatedNetwork()" id="networkBadge" title="Click to test Offline/Online mode" class="text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer">
-            Online • All Synced
-          </button>
+          <span id="networkBadge" class="text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full">
+            Online • Synced
+          </span>
           <button type="button" onclick="flushOfflineSyncQueue(true)" id="syncNowBtn" class="bg-blue-800 hover:bg-blue-700 text-yellow-300 border border-blue-600 text-xs font-semibold px-3 py-1 rounded-full">
             Sync Now (0)
           </button>
@@ -159,23 +175,15 @@
       </div>
     </header>
 
-    <!-- Status Toast -->
-    <div id="toastBanner" class="hidden max-w-7xl mx-auto mt-3 px-4">
-      <div class="bg-emerald-900 text-emerald-100 border border-emerald-500 px-4 py-2.5 rounded-xl text-xs font-semibold flex justify-between items-center shadow">
-        <span id="toastMessage">Saved!</span>
-        <button type="button" onclick="document.getElementById('toastBanner').classList.add('hidden')" class="text-emerald-300 hover:text-white font-bold ml-4">✕</button>
-      </div>
-    </div>
-
-    <!-- Active Context Bar -->
+    <!-- Active Context Bar with Section Dropdown + Add Section -->
     <div class="max-w-7xl mx-auto mt-4 px-4">
       <div class="bg-blue-900 text-white p-3 rounded-xl shadow flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-3">
           <div>
-            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Section / Class</label>
+            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Section</label>
             <div class="flex items-center gap-1.5">
-              <select id="activeSection" onchange="handleSectionDropdownChange(this, 'activeSection')" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white min-w-[170px]"></select>
-              <button type="button" onclick="openAddSectionModal('activeSection')" title="Create New Section / Class" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-2.5 py-1 rounded text-xs font-black shadow">
+              <select id="activeSection" onchange="handleActiveSectionDropdown(this)" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white min-w-[180px]"></select>
+              <button type="button" onclick="openNewSectionModal()" title="Add New Section or Class" class="bg-blue-800 hover:bg-blue-700 border border-blue-600 text-yellow-300 px-2.5 py-1 rounded text-xs font-bold">
                 + Section
               </button>
             </div>
@@ -198,20 +206,20 @@
         </div>
         <div class="flex gap-2">
           <button type="button" onclick="saveExamOfflineFirst()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow">
-            Save Exam & Key
+            Save Exam &amp; Key
           </button>
         </div>
       </div>
     </div>
 
-    <!-- Navigation Tabs -->
+    <!-- Navigation Tabs (7 Tabs including Item Analysis) -->
     <nav class="max-w-7xl mx-auto mt-4 px-4 flex flex-wrap gap-1.5">
-      <button type="button" onclick="switchTab('library')" id="btn-library" class="tab-btn bg-blue-900 text-yellow-400 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">1. Saved Exams & Quizzes</button>
+      <button type="button" onclick="switchTab('library')" id="btn-library" class="tab-btn bg-blue-900 text-yellow-400 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">1. Saved Exams &amp; Quizzes</button>
       <button type="button" onclick="switchTab('roster')" id="btn-roster" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">2. Section Roster</button>
-      <button type="button" onclick="switchTab('setup')" id="btn-setup" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">3. Exam & Key</button>
+      <button type="button" onclick="switchTab('setup')" id="btn-setup" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">3. Exam &amp; Key</button>
       <button type="button" onclick="switchTab('sheet')" id="btn-sheet" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">4. A4 OMR Sheet</button>
       <button type="button" onclick="switchTab('scan')" id="btn-scan" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">5. Camera Scan</button>
-      <button type="button" onclick="switchTab('results')" id="btn-results" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">6. Scores & Export</button>
+      <button type="button" onclick="switchTab('results')" id="btn-results" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">6. Scores &amp; Export</button>
       <button type="button" onclick="switchTab('analysis')" id="btn-analysis" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">7. Item Analysis</button>
     </nav>
 
@@ -221,8 +229,8 @@
       <section id="tab-library" class="tab-panel space-y-4">
         <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
           <div>
-            <h2 class="font-bold text-blue-950 text-base">Saved Exams & Quizzes Archive</h2>
-            <p class="text-xs text-slate-500">All exams, answer keys, exam parts, and scores are stored on this device for offline access and synced across your devices.</p>
+            <h2 class="font-bold text-blue-950 text-base">Saved Exams &amp; Quizzes Archive</h2>
+            <p class="text-xs text-slate-500">All exams, answer keys, and scores are stored on this device for offline access and synced across your devices.</p>
           </div>
           <button type="button" onclick="createNewExamPrompt()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-2 rounded-lg text-xs font-bold shadow">
             + New Exam / Quiz
@@ -239,6 +247,9 @@
             <p class="text-xs text-slate-500">Select or add a section below to register learners. Roll numbers accept 2 to 5 alphanumeric characters (e.g., 01, 001, A01).</p>
           </div>
           <div class="flex flex-wrap gap-2">
+            <button type="button" onclick="openNewSectionModal()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3 py-2 rounded-lg text-xs font-bold shadow">
+              + Add New Section / Class
+            </button>
             <button type="button" onclick="queueRosterSheetSync()" id="syncRosterBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold shadow">
               Sync Rosters to Google Sheet
             </button>
@@ -252,19 +263,19 @@
         </div>
 
         <div class="grid md:grid-cols-2 gap-4">
-          <!-- Add Individual Learner -->
+          <!-- Add Individual Learner with Section Selector -->
           <div class="bg-slate-50 p-4 rounded-xl border space-y-3">
-            <div class="flex items-center justify-between">
+            <div class="flex justify-between items-center">
               <h3 class="text-xs font-bold uppercase text-blue-900">Add Individual Learner</h3>
-              <button type="button" onclick="openAddSectionModal('rosterTargetSectionSingle')" class="text-[11px] font-bold text-blue-800 hover:underline">+ Add New Section</button>
+              <button type="button" onclick="openNewSectionModal()" class="text-[11px] text-blue-800 font-bold hover:underline">+ New Section</button>
             </div>
             <div>
-              <label class="block text-[11px] font-semibold mb-1 text-slate-700">Section / Class Name</label>
-              <select id="rosterTargetSectionSingle" onchange="handleSectionDropdownChange(this, 'rosterTargetSectionSingle')" class="w-full border rounded-lg p-2 text-xs font-bold text-blue-950 bg-white"></select>
+              <label class="block text-[11px] font-semibold mb-1 text-slate-700">Register to Section / Class</label>
+              <select id="singleRosterSectionSelect" onchange="syncRosterSectionChoice(this.value)" class="w-full border rounded-lg p-2 text-sm font-semibold text-blue-950 bg-white"></select>
             </div>
             <div class="grid grid-cols-3 gap-2">
               <div>
-                <label class="block text-[11px] font-semibold mb-1">Roll No. (2–5)</label>
+                <label class="block text-[11px] font-semibold mb-1">Roll No. (2–5 chars)</label>
                 <input id="stuRollInput" type="text" maxlength="5" placeholder="01" class="w-full border rounded-lg p-2 text-sm uppercase font-mono bg-white" />
               </div>
               <div class="col-span-2">
@@ -277,15 +288,15 @@
             </button>
           </div>
 
-          <!-- Bulk Paste Roster -->
+          <!-- Bulk Paste Roster with Section Selector -->
           <div class="bg-slate-50 p-4 rounded-xl border space-y-2.5">
-            <div class="flex items-center justify-between">
+            <div class="flex justify-between items-center">
               <h3 class="text-xs font-bold uppercase text-blue-900">Bulk Paste Roster (Roll, Name)</h3>
-              <button type="button" onclick="openAddSectionModal('rosterTargetSectionBulk')" class="text-[11px] font-bold text-blue-800 hover:underline">+ Add New Section</button>
+              <button type="button" onclick="openNewSectionModal()" class="text-[11px] text-blue-800 font-bold hover:underline">+ New Section</button>
             </div>
             <div>
-              <label class="block text-[11px] font-semibold mb-1 text-slate-700">Target Section / Class Name</label>
-              <select id="rosterTargetSectionBulk" onchange="handleSectionDropdownChange(this, 'rosterTargetSectionBulk')" class="w-full border rounded-lg p-2 text-xs font-bold text-blue-950 bg-white"></select>
+              <label class="block text-[11px] font-semibold mb-1 text-slate-700">Register List to Section / Class</label>
+              <select id="bulkRosterSectionSelect" onchange="syncRosterSectionChoice(this.value)" class="w-full border rounded-lg p-2 text-sm font-semibold text-blue-950 bg-white"></select>
             </div>
             <textarea id="bulkRosterInput" rows="2" placeholder="01, Dela Cruz, Juan&#10;02, Santos, Maria&#10;03, Reyes, Pedro" class="w-full border rounded-lg p-2 text-xs font-mono bg-white"></textarea>
             <button type="button" onclick="bulkImportStudents()" class="w-full bg-slate-800 hover:bg-slate-700 text-white py-2 rounded-lg text-xs font-bold">
@@ -310,8 +321,8 @@
         </div>
       </section>
 
-      <!-- TAB 3: EXAM & ANSWER KEY SETUP -->
-      <section id="tab-setup" class="tab-panel hidden space-y-4">
+      <!-- TAB 3: EXAM & ANSWER KEY SETUP + EXAM PARTS -->
+      <section id="tab-setup" class="tab-panel hidden space-y-5">
         <div class="grid md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border">
           <div>
             <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Test Type</label>
@@ -335,7 +346,7 @@
           </div>
           <div>
             <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Questions (10–100)</label>
-            <input id="itemCount" type="number" min="10" max="100" value="40" onchange="buildKeyGrid()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white" />
+            <input id="itemCount" type="number" min="10" max="100" value="40" onchange="onItemCountChange()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white" />
           </div>
           <div>
             <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Roll Bubble Digits (2–5)</label>
@@ -348,28 +359,33 @@
           </div>
         </div>
 
-        <div>
-          <div class="flex flex-wrap justify-between items-center gap-2 mb-3">
-            <h2 class="text-sm font-bold text-blue-900">Answer Key Grid (Ordered Downward by Column)</h2>
-            <button type="button" onclick="saveExamOfflineFirst()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-1.5 rounded-lg text-xs font-bold shadow">
-              Save Exam & Answer Key
-            </button>
-          </div>
-
-          <!-- Exam Parts / Sub-Sections Builder -->
-          <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-3.5 mb-4 space-y-2.5">
-            <div class="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 class="text-xs font-bold uppercase text-blue-950">Exam Parts / Sub-Sections (Shown on OMR Sheet)</h3>
-                <p class="text-[11px] text-slate-600">Divide items into named parts (e.g., Part I - Knowledge, Part II - Application). Leave empty for a single continuous list.</p>
-              </div>
+        <!-- Exam Parts / Sub-Sections Builder -->
+        <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap justify-between items-center gap-2">
+            <div>
+              <h3 class="text-xs font-bold uppercase text-blue-950">Exam Parts / Sub-Sections (Shown on A4 OMR Sheet &amp; Analysis)</h3>
+              <p class="text-[11px] text-slate-600">Divide the exam into distinct parts (e.g., Part I. Knowledge, Part II. Comprehension, Part III. Problem Solving).</p>
+            </div>
+            <div class="flex gap-2">
+              <button type="button" onclick="resetDefaultParts()" class="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold">
+                Single Section (All Items)
+              </button>
               <button type="button" onclick="addExamPart()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3 py-1.5 rounded-lg text-xs font-bold shadow">
                 + Add Exam Part
               </button>
             </div>
-            <div id="examPartsList" class="space-y-2"></div>
           </div>
+          <div id="examPartsList" class="space-y-2"></div>
+        </div>
 
+        <!-- Answer Key Grid -->
+        <div>
+          <div class="flex justify-between items-center mb-3">
+            <h2 class="text-sm font-bold text-blue-900">Answer Key Grid (Ordered Downward by Column)</h2>
+            <button type="button" onclick="saveExamOfflineFirst()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-1.5 rounded-lg text-xs font-bold shadow">
+              Save Exam &amp; Answer Key
+            </button>
+          </div>
           <div id="answerKeyGrid" class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 gap-2"></div>
         </div>
       </section>
@@ -379,7 +395,7 @@
         <div class="flex flex-wrap justify-between items-center gap-3">
           <div>
             <p class="text-sm font-bold text-blue-950">Single-Page A4 Layout (210mm × 297mm)</p>
-            <p class="text-xs text-slate-600">Works offline once installed—print anytime from PC, Android, or iOS.</p>
+            <p class="text-xs text-slate-600">Displays configured Exam Parts directly inside the bubble columns. Works offline—print anytime.</p>
           </div>
           <button type="button" onclick="window.print()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-5 py-2.5 rounded-lg text-sm font-bold shadow">
             Print A4 OMR Sheet
@@ -403,7 +419,7 @@
                 <div class="col-span-7 flex flex-col justify-between text-[11px] pr-2 border-r border-slate-300">
                   <div class="space-y-2">
                     <div>Name: ___________________________________________</div>
-                    <div>Grade & Section: _________________________________</div>
+                    <div>Grade &amp; Section: _________________________________</div>
                     <div>Subject / Date: __________________________________</div>
                   </div>
                   <div class="bg-slate-100 p-1.5 rounded text-[9px] text-slate-600 mt-2">
@@ -444,17 +460,17 @@
               </div>
             </div>
             <div class="flex flex-wrap gap-2">
-              <button type="button" onclick="startCamera()" class="flex-1 bg-slate-800 hover:bg-slate-700 text-white py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Start Camera</button>
-              <button type="button" onclick="captureAndGrade()" class="flex-1 bg-blue-900 hover:bg-blue-800 text-yellow-400 py-2.5 rounded-lg text-xs sm:text-sm font-bold">Scan Roll & Grade</button>
-              <button type="button" onclick="simulateSampleScan()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs font-bold shadow">
-                Simulate Sample Sheet Scan (No Camera Needed)
+              <button type="button" onclick="startCamera()" class="flex-1 bg-slate-800 text-white py-2.5 rounded-lg text-xs sm:text-sm font-semibold">Start Camera</button>
+              <button type="button" onclick="captureAndGrade()" class="flex-1 bg-blue-900 text-yellow-400 py-2.5 rounded-lg text-xs sm:text-sm font-bold">Scan Roll &amp; Grade</button>
+              <button type="button" onclick="simulateDemoScan()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white py-2 rounded-lg text-xs font-bold">
+                Simulate Sample Scan (Test Without Camera)
               </button>
             </div>
           </div>
 
           <div class="space-y-3 bg-slate-50 p-4 rounded-xl border">
             <div class="flex justify-between items-center">
-              <h3 class="font-bold text-blue-900 text-sm">Offline-Capable Roll & Answer Scanner</h3>
+              <h3 class="font-bold text-blue-900 text-sm">Offline-Capable Roll &amp; Answer Scanner</h3>
               <span class="text-[11px] bg-blue-100 text-blue-900 px-2 py-0.5 rounded font-semibold">Section: <span id="scanSectionHint">Grade 8 - Rizal</span></span>
             </div>
             <p class="text-xs text-slate-500">Scans save immediately to your device storage even with zero internet, then sync to Firestore and Google Sheets once online.</p>
@@ -478,20 +494,20 @@
 
       <!-- TAB 6: SCORES & EXCEL / GOOGLE SHEETS EXPORT -->
       <section id="tab-results" class="tab-panel hidden space-y-4">
-        <div class="flex flex-wrap justify-between items-center gap-3">
+        <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
           <div>
             <h2 class="font-bold text-blue-900">Stored Scores: <span id="resultsHeaderLabel" class="text-blue-700">Grade 8 - Rizal — Quarterly Assessment</span></h2>
             <p id="mpsSummary" class="text-xs text-slate-600">Mean Percentage Score (MPS): 0.00%</p>
           </div>
           <div class="flex flex-wrap gap-2">
-            <button type="button" onclick="exportStudentScoresToExcel()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3.5 py-2 rounded-lg text-xs font-bold shadow flex items-center gap-1.5">
-              <span>Export Scores & Answers (.xlsx)</span>
+            <button type="button" onclick="switchTab('analysis')" class="bg-amber-500 hover:bg-amber-400 text-blue-950 px-3.5 py-2 rounded-lg text-xs font-bold shadow">
+              Review Item Analysis →
             </button>
-            <button type="button" onclick="pullCloudWorkspace()" class="bg-slate-800 hover:bg-slate-700 text-white px-3 py-2 rounded-lg text-xs font-bold shadow">
-              Pull Cloud Updates
+            <button type="button" onclick="exportScoresToExcel()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3.5 py-2 rounded-lg text-xs font-bold shadow">
+              Export Scores &amp; Answers (.xlsx)
             </button>
             <button type="button" onclick="exportToGoogleSheets()" id="exportBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3.5 py-2 rounded-lg text-xs font-bold shadow">
-              Sync to Google Sheet
+              Export to Google Sheet
             </button>
           </div>
         </div>
@@ -501,8 +517,8 @@
             <thead class="bg-blue-950 text-yellow-400 text-xs uppercase">
               <tr>
                 <th class="p-3">Sync</th>
-                <th class="p-3">Section</th>
                 <th class="p-3">Roll No.</th>
+                <th class="p-3">Section</th>
                 <th class="p-3">Student Name</th>
                 <th class="p-3">Score</th>
                 <th class="p-3">Percentage</th>
@@ -519,16 +535,14 @@
         <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
           <div>
             <h2 class="font-bold text-blue-950 text-base">Item Analysis Review — <span id="analysisHeaderLabel" class="text-blue-700">Grade 8 - Rizal — Quarterly Assessment</span></h2>
-            <p id="analysisSubSummary" class="text-xs text-slate-500">Review per-item correct and wrong learner counts, option distributions, and mastery levels before exporting to Excel.</p>
+            <p id="analysisSubSummary" class="text-xs text-slate-600">Review the number of learners who got the correct and wrong answer per item before exporting to Excel.</p>
           </div>
-          <div class="flex flex-wrap items-center gap-2">
-            <select id="analysisFilterSelect" onchange="renderItemAnalysis()" class="border rounded-lg px-2.5 py-2 text-xs font-semibold bg-slate-50 text-blue-950">
-              <option value="ALL">Show All Items</option>
-              <option value="NEEDS_REMEDIATION">Needs Remediation (&lt; 50% Correct)</option>
-              <option value="MASTERED">Mastered (&ge; 75% Correct)</option>
-            </select>
+          <div class="flex flex-wrap gap-2">
             <button type="button" onclick="exportItemAnalysisToExcel()" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2 rounded-lg text-xs font-bold shadow">
               Export Item Analysis to Excel (.xlsx)
+            </button>
+            <button type="button" onclick="exportScoresToExcel()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-2 rounded-lg text-xs font-bold shadow">
+              Export Student Scores &amp; Q1–Qn (.xlsx)
             </button>
           </div>
         </div>
@@ -536,32 +550,33 @@
         <!-- Summary KPI Cards -->
         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
           <div class="bg-slate-50 border rounded-xl p-3">
-            <div class="text-[11px] font-bold uppercase text-slate-500">Total Learners Graded</div>
-            <div id="iaTotalLearners" class="text-xl font-black text-blue-950 mt-0.5">0</div>
-          </div>
-          <div class="bg-slate-50 border rounded-xl p-3">
-            <div class="text-[11px] font-bold uppercase text-slate-500">Mean Percentage Score</div>
-            <div id="iaMeanPct" class="text-xl font-black text-blue-700 mt-0.5">0.00%</div>
+            <span class="text-[10px] font-bold uppercase text-slate-500">Total Graded Learners</span>
+            <p id="iaTotalLearners" class="text-lg font-black text-blue-950">0</p>
           </div>
           <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3">
-            <div class="text-[11px] font-bold uppercase text-emerald-800">Most Mastered Item</div>
-            <div id="iaEasiestItem" class="text-sm font-extrabold text-emerald-900 mt-1">—</div>
+            <span class="text-[10px] font-bold uppercase text-emerald-700">Mastered Items (≥75%)</span>
+            <p id="iaMasteredCount" class="text-lg font-black text-emerald-800">0</p>
+          </div>
+          <div class="bg-amber-50 border border-amber-200 rounded-xl p-3">
+            <span class="text-[10px] font-bold uppercase text-amber-700">Nearing Mastery (50–74%)</span>
+            <p id="iaNearingCount" class="text-lg font-black text-amber-800">0</p>
           </div>
           <div class="bg-red-50 border border-red-200 rounded-xl p-3">
-            <div class="text-[11px] font-bold uppercase text-red-800">Least Mastered Item</div>
-            <div id="iaHardestItem" class="text-sm font-extrabold text-red-900 mt-1">—</div>
+            <span class="text-[10px] font-bold uppercase text-red-700">Needs Remediation (&lt;50%)</span>
+            <p id="iaRemediationCount" class="text-lg font-black text-red-800">0</p>
           </div>
         </div>
 
-        <!-- Item-by-Item Analysis Review Table -->
-        <div class="overflow-x-auto border rounded-xl">
+        <!-- Item Analysis Table -->
+        <div class="overflow-x-auto border rounded-lg">
           <table class="w-full text-sm text-left">
             <thead class="bg-blue-950 text-yellow-400 text-xs uppercase">
               <tr>
-                <th class="p-3 text-center">Item # / Part</th>
-                <th class="p-3 text-center">Answer Key</th>
-                <th class="p-3 text-center text-emerald-300">Correct Answer (Learners)</th>
-                <th class="p-3 text-center text-red-300">Wrong Answer (Learners)</th>
+                <th class="p-3">Item #</th>
+                <th class="p-3">Exam Part / Section</th>
+                <th class="p-3">Answer Key</th>
+                <th class="p-3 text-center">Correct Answer (Learners)</th>
+                <th class="p-3 text-center">Wrong Answer (Learners)</th>
                 <th class="p-3 text-center">Blank</th>
                 <th class="p-3 text-center">% Correct</th>
                 <th class="p-3">Choice Distribution</th>
@@ -576,25 +591,24 @@
     </main>
 
     <footer class="text-center text-xs text-slate-500 pb-6">
-      MarkBook • Offline-First OMR Scanner & Gradebook
+      MarkBook
     </footer>
   </div>
 
   <!-- Add New Section / Class Modal -->
-  <div id="addSectionModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-2xl border-t-4 border-yellow-400 space-y-3">
+  <div id="newSectionModal" class="hidden fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border-t-4 border-yellow-400 space-y-4">
       <div class="flex justify-between items-center">
-        <h3 class="font-bold text-blue-950 text-base">Add New Section / Class</h3>
-        <button type="button" onclick="closeAddSectionModal()" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
+        <h3 class="font-bold text-blue-950 text-base">Add New Section or Class</h3>
+        <button type="button" onclick="document.getElementById('newSectionModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 font-bold">✕</button>
       </div>
-      <p class="text-xs text-slate-500">Enter a new Grade & Section or Class name (e.g., <em>Grade 8 - Bonifacio</em>, <em>STEM 11 - Newton</em>).</p>
       <div>
-        <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Section / Class Name</label>
-        <input id="newSectionNameInput" type="text" placeholder="e.g., Grade 8 - Bonifacio" onkeydown="if(event.key==='Enter'){event.preventDefault();confirmAddNewSection();}" class="w-full border rounded-lg px-3 py-2 text-sm font-semibold focus:outline-none focus:border-blue-900" />
+        <label class="block text-xs font-bold uppercase text-slate-600 mb-1">Section / Class Name</label>
+        <input id="newSectionNameInput" type="text" placeholder="e.g., Grade 8 - Bonifacio" class="w-full border rounded-lg px-3 py-2 text-sm font-semibold focus:outline-none focus:border-blue-900" />
       </div>
-      <div class="flex gap-2 pt-1">
-        <button type="button" onclick="closeAddSectionModal()" class="flex-1 bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-lg text-xs font-bold">Cancel</button>
-        <button type="button" onclick="confirmAddNewSection()" class="flex-1 bg-blue-900 hover:bg-blue-800 text-yellow-400 py-2 rounded-lg text-xs font-bold shadow">Create Section</button>
+      <div class="flex justify-end gap-2">
+        <button type="button" onclick="document.getElementById('newSectionModal').classList.add('hidden')" class="px-4 py-2 rounded-lg text-xs font-semibold text-slate-600 hover:bg-slate-100">Cancel</button>
+        <button type="button" onclick="confirmAddNewSection()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-4 py-2 rounded-lg text-xs font-bold shadow">Create &amp; Select Section</button>
       </div>
     </div>
   </div>
@@ -605,7 +619,7 @@
       <div class="flex justify-between items-center border-b pb-3">
         <div>
           <h3 class="font-bold text-blue-950 text-lg">Install MarkBook on Any Device</h3>
-          <p class="text-xs text-slate-500">Choose one-click native installation or download standalone Windows (.exe / .bat), Android (.apk), and iOS packages.</p>
+          <p class="text-xs text-slate-500">Install as a standalone offline app on Windows PC (.exe), Android (.apk), or iOS.</p>
         </div>
         <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 font-bold text-lg px-2">✕</button>
       </div>
@@ -613,39 +627,42 @@
       <!-- Direct One-Click Browser / PWA Native Install -->
       <div class="bg-blue-950 text-white rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <span class="text-[10px] uppercase font-bold tracking-wider bg-yellow-400 text-blue-950 px-2 py-0.5 rounded">Recommended • Instant</span>
-          <h4 class="font-bold text-sm mt-1">Direct Native App Install (PC, Mac, Android & iOS)</h4>
-          <p class="text-xs text-blue-200">Installs MarkBook onto your Desktop, Start Menu, or Home Screen with full offline storage.</p>
+          <span class="text-[10px] uppercase font-bold tracking-wider bg-yellow-400 text-blue-950 px-2 py-0.5 rounded">Instant Offline App</span>
+          <h4 class="font-bold text-sm mt-1">Direct Native App Install (Windows, Mac, Android &amp; iOS)</h4>
+          <p class="text-xs text-blue-200">Creates a standalone desktop or home-screen app window with full offline support.</p>
         </div>
         <button type="button" onclick="triggerNativePwaInstall()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-4 py-2.5 rounded-lg shadow">
-          Install Now
+          Install App Now
         </button>
       </div>
 
       <!-- Platform-Specific Installers Grid -->
       <div class="grid md:grid-cols-3 gap-3 text-xs">
-        <!-- Windows PC / Laptop (.exe / .bat Launcher) -->
+        <!-- Windows PC / Laptop (.exe Offline Installer) -->
         <div class="border rounded-xl p-3.5 bg-slate-50 flex flex-col justify-between space-y-3">
           <div>
             <div class="font-bold text-blue-950 text-sm flex items-center justify-between">
-              <span>Windows PC / Laptop</span>
-              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">.EXE / .BAT</span>
+              <span>Windows 10 / 11 PC</span>
+              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">.EXE</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              Download the standalone <strong>MarkBook.html</strong> app plus a Windows Desktop Launcher script (or compile to <code>MarkBook.exe</code> via Electron/IExpress).
+              Download the <strong>MarkBook_Setup.exe Builder</strong> (uses Windows' native <code>IExpress.exe</code> packager) and <strong>MarkBook.html</strong> to compile a standalone offline <code>MarkBook_Setup.exe</code> installer.
             </p>
           </div>
           <div class="space-y-1.5">
-            <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px]">
-              1. Download MarkBook.html
+            <button type="button" onclick="downloadWindowsExeInstallerKit()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px]">
+              1. Download .EXE Installer Kit
             </button>
-            <button type="button" onclick="downloadWindowsLauncherScript()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
-              2. Download Windows Launcher (.bat)
+            <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              2. Download MarkBook.html
+            </button>
+            <button type="button" onclick="triggerNativePwaInstall()" class="w-full border border-slate-300 hover:bg-slate-200 text-slate-800 font-bold py-1.5 rounded-lg text-[11px]">
+              3. Direct Edge/Chrome Install
             </button>
           </div>
         </div>
 
-        <!-- Android Devices (.apk Package) -->
+        <!-- Android Devices (Signed WebAPK / APK) -->
         <div class="border rounded-xl p-3.5 bg-slate-50 flex flex-col justify-between space-y-3">
           <div>
             <div class="font-bold text-emerald-950 text-sm flex items-center justify-between">
@@ -653,12 +670,12 @@
               <span class="text-[10px] font-mono bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">.APK</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              Install directly via Chrome (<strong>Menu ⋮ → Install App</strong>) to generate a signed WebAPK, or download the Capacitor Android Studio project to build <code>MarkBook.apk</code>.
+              Tap <strong>Install Android App</strong> (or Chrome <strong>Menu ⋮ → Install App</strong>) to install directly on Android, or download the APK build configuration.
             </p>
           </div>
           <div class="space-y-1.5">
             <button type="button" onclick="triggerNativePwaInstall()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white font-bold py-2 rounded-lg text-[11px]">
-              Install WebAPK on Android
+              Install Android App
             </button>
             <button type="button" onclick="downloadMobileBuilderBundle('android')" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
               Download APK Build Config
@@ -670,11 +687,11 @@
         <div class="border rounded-xl p-3.5 bg-slate-50 flex flex-col justify-between space-y-3">
           <div>
             <div class="font-bold text-slate-900 text-sm flex items-center justify-between">
-              <span>iPhone & iPad (iOS)</span>
+              <span>iPhone &amp; iPad (iOS)</span>
               <span class="text-[10px] font-mono bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded">iOS / iPadOS</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              In Safari or Chrome, tap <strong>Share (<span class="font-mono">⎋</span>) → "Add to Home Screen"</strong> for a full-screen offline iOS app icon, or export the Xcode iOS wrapper config.
+              In Safari or Chrome, tap <strong>Share (<span class="font-mono">⎋</span>) → "Add to Home Screen"</strong> for a full-screen offline iOS app icon.
             </p>
           </div>
           <div class="space-y-1.5">
@@ -696,7 +713,7 @@
 
   <script>
     // =========================================================================
-    // 1. HIDDEN BACKEND ENDPOINTS & FIREBASE OFFLINE PERSISTENCE INIT
+    // 1. BACKEND ENDPOINTS, DYNAMIC PWA MANIFEST & FIREBASE OFFLINE INIT
     // =========================================================================
     const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyWPKYiyyAkvPrRq-kfRhD5ddLqbpppdx7MGXrASN04anmM-nB0TTZS9MKqnqszRBVmkw/exec";
 
@@ -709,43 +726,45 @@
       appId: "1:252943135258:web:a1cf8e18d9a574d63ad7a3"
     };
 
-    let auth = null;
-    let db = null;
     try {
-      firebase.initializeApp(firebaseConfig);
-      auth = firebase.auth();
-      db = firebase.firestore();
-      auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
-      db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+      if (typeof firebase !== "undefined" && !firebase.apps.length) {
+        firebase.initializeApp(firebaseConfig);
+      }
     } catch (e) {
-      console.warn("Firebase offline sandbox init:", e.message);
+      console.warn("Firebase init note:", e);
     }
 
-    // Dynamic Web App Manifest & Service Worker Registration for Native Install (.apk / Desktop App)
-    (function setupInstallableManifestAndSW() {
+    const auth = typeof firebase !== "undefined" ? firebase.auth() : null;
+    const db = typeof firebase !== "undefined" ? firebase.firestore() : null;
+
+    if (auth) auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL).catch(() => {});
+    if (db) db.enablePersistence({ synchronizeTabs: true }).catch(() => {});
+
+    // Dynamic Web App Manifest Injection for Standalone App Install
+    (function injectDynamicPwaManifest() {
       try {
-        const iconSvg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><rect width="512" height="512" rx="96" fill="#172554"/><text x="50%" y="56%" dominant-baseline="middle" text-anchor="middle" font-family="sans-serif" font-weight="900" font-size="210" fill="#facc15">MB</text></svg>`;
-        const iconUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(iconSvg);
-        const manifest = {
+        const iconSvg = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 512 512'%3E%3Crect width='512' height='512' rx='96' fill='%23172554'/%3E%3Ccircle cx='256' cy='256' r='160' fill='none' stroke='%23facc15' stroke-width='36'/%3E%3Ccircle cx='256' cy='256' r='88' fill='%23facc15'/%3E%3C/svg%3E";
+        const manifestObj = {
           name: "MarkBook",
           short_name: "MarkBook",
-          description: "Offline-First OMR Answer Sheet Generator, Camera Scanner, and Item Analysis Gradebook",
-          start_url: "./",
+          description: "Offline-First OMR Scanner, Roster & Item Analysis Studio",
+          start_url: window.location.href.split("#")[0],
           display: "standalone",
+          orientation: "portrait",
           background_color: "#172554",
           theme_color: "#172554",
           icons: [
-            { src: iconUrl, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
-            { src: iconUrl, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
+            { src: iconSvg, sizes: "192x192", type: "image/svg+xml", purpose: "any maskable" },
+            { src: iconSvg, sizes: "512x512", type: "image/svg+xml", purpose: "any maskable" }
           ]
         };
-        const manifestBlob = new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" });
+        const blob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
         const linkEl = document.createElement("link");
         linkEl.rel = "manifest";
-        linkEl.href = URL.createObjectURL(manifestBlob);
+        linkEl.href = URL.createObjectURL(blob);
         document.head.appendChild(linkEl);
-      } catch (e) {
-        console.warn("Manifest setup:", e.message);
+      } catch (err) {
+        console.warn("Manifest injection note:", err);
       }
     })();
 
@@ -755,22 +774,24 @@
       deferredInstallPrompt = e;
     });
 
-    function openInstallHubModal() {
+    function openInstallCenter() {
       document.getElementById("iosInstallModal").classList.remove("hidden");
     }
 
     async function triggerNativePwaInstall() {
       if (deferredInstallPrompt) {
         deferredInstallPrompt.prompt();
-        await deferredInstallPrompt.userChoice;
+        const choice = await deferredInstallPrompt.userChoice;
+        if (choice && choice.outcome === "accepted") {
+          showToast("Installing MarkBook to your device...");
+        }
         deferredInstallPrompt = null;
-        document.getElementById("iosInstallModal").classList.add("hidden");
       } else {
-        showToast("Use your browser's 'Install App' or 'Add to Home Screen' option, or download a standalone installer below.");
+        showToast("Use your browser's Install App icon in the address bar or Share → Add to Home Screen.");
       }
     }
 
-    function downloadTextFile(filename, content, mimeType = "text/plain;charset=utf-8") {
+    function downloadTextFile(filename, content, mimeType) {
       const blob = new Blob([content], { type: mimeType });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -783,49 +804,103 @@
     }
 
     function downloadStandaloneAppHtml() {
-      const fullHtml = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+      const cloneDoc = document.documentElement.cloneNode(true);
+      const modalEl = cloneDoc.querySelector("#iosInstallModal");
+      if (modalEl) modalEl.classList.add("hidden");
+      const fullHtml = "<!DOCTYPE html>\n" + cloneDoc.outerHTML;
       downloadTextFile("MarkBook.html", fullHtml, "text/html;charset=utf-8");
-      showToast("Downloaded MarkBook.html! Open it anytime offline on PC, Mac, Android, or iOS.");
+      showToast("Downloaded MarkBook.html! Place it in the same folder as MarkBook_Setup.sed to build MarkBook_Setup.exe.");
     }
 
-    function downloadWindowsLauncherScript() {
-      const batScript = [
-        "@echo off",
-        "title MarkBook Desktop Launcher",
-        "echo Launching MarkBook Standalone App...",
-        "if exist \"%~dp0MarkBook.html\" (",
-        "  start \"\" msedge --app=\"file:///%~dp0MarkBook.html\" 2>nul || start \"\" chrome --app=\"file:///%~dp0MarkBook.html\" 2>nul || start \"\" \"%~dp0MarkBook.html\"",
-        ") else (",
-        "  echo Please place MarkBook.html in the same folder as this launcher!",
-        "  pause",
-        ")"
+    function downloadWindowsExeInstallerKit() {
+      const sedContent = [
+        "[Version]",
+        "Class=IEXPRESS",
+        "SEDVersion=3",
+        "[Options]",
+        "PackagePurpose=InstallApp",
+        "ShowInstallProgramWindow=0",
+        "HideExtractAnimation=0",
+        "UseLongFileName=1",
+        "InsideCompressed=0",
+        "CAB_FixedSize=0",
+        "CAB_ResvCodeSigning=0",
+        "RebootMode=N",
+        "InstallPrompt=Install MarkBook Offline Desktop App on this computer?",
+        "DisplayLicense=",
+        "FinishMessage=MarkBook has been installed! Launch it anytime from your Desktop or Start Menu.",
+        "TargetName=MarkBook_Setup.exe",
+        "FriendlyName=MarkBook Offline Installer",
+        "AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -File install_markbook.ps1",
+        "PostInstallCmd=<None>",
+        "AdminQuietInstCmd=",
+        "UserQuietInstCmd=",
+        "SourceFiles=SourceFiles",
+        "[Strings]",
+        "FILE0=\"MarkBook.html\"",
+        "FILE1=\"install_markbook.ps1\"",
+        "[SourceFiles]",
+        "SourceFiles0=.\\",
+        "[SourceFiles0]",
+        "%FILE0%=",
+        "%FILE1%="
       ].join("\r\n");
-      downloadTextFile("MarkBook_Launcher.bat", batScript, "application/bat");
-      showToast("Downloaded MarkBook_Launcher.bat! Place it in the same folder as MarkBook.html and double-click to run.");
+
+      const psInstaller = [
+        "$installDir = Join-Path $env:LOCALAPPDATA 'MarkBook'",
+        "New-Item -ItemType Directory -Force -Path $installDir | Out-Null",
+        "Copy-Item -Force '.\\MarkBook.html' (Join-Path $installDir 'MarkBook.html')",
+        "$targetHtml = Join-Path $installDir 'MarkBook.html'",
+        "$edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'",
+        "$chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'",
+        "$browser = if (Test-Path $edgePath) { $edgePath } elseif (Test-Path $chromePath) { $chromePath } else { $targetHtml }",
+        "$appArgs = if ($browser -ne $targetHtml) { \"--app=`\"file:///$($targetHtml -replace '\\\\','/')`\"\" } else { \"\" }",
+        "$wsh = New-Object -ComObject WScript.Shell",
+        "$desktopLnk = $wsh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'MarkBook.lnk'))",
+        "$desktopLnk.TargetPath = $browser",
+        "$desktopLnk.Arguments = $appArgs",
+        "$desktopLnk.WorkingDirectory = $installDir",
+        "$desktopLnk.Description = 'MarkBook Offline OMR Studio'",
+        "$desktopLnk.Save()",
+        "$startMenuDir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'",
+        "$startLnk = $wsh.CreateShortcut((Join-Path $startMenuDir 'MarkBook.lnk'))",
+        "$startLnk.TargetPath = $browser",
+        "$startLnk.Arguments = $appArgs",
+        "$startLnk.WorkingDirectory = $installDir",
+        "$startLnk.Save()",
+        "Start-Process $browser -ArgumentList $appArgs"
+      ].join("\r\n");
+
+      downloadTextFile("MarkBook_Setup.sed", sedContent, "text/plain;charset=utf-8");
+      setTimeout(() => {
+        downloadTextFile("install_markbook.ps1", psInstaller, "text/plain;charset=utf-8");
+      }, 300);
+      showToast("Downloaded MarkBook_Setup.sed & install_markbook.ps1! Save MarkBook.html in the same folder and run: iexpress /N MarkBook_Setup.sed to create MarkBook_Setup.exe.");
     }
 
     function downloadMobileBuilderBundle(platform) {
-      const capacitorConfig = {
+      const config = {
         appId: "com.markbook.omr",
         appName: "MarkBook",
         webDir: "www",
         bundledWebRuntime: false,
-        server: { androidScheme: "https" },
+        platform: platform,
         buildInstructions: platform === "android"
-          ? "1. Place MarkBook.html as www/index.html | 2. Run: npx cap add android && npx cap copy android | 3. Open Android Studio -> Build -> Build APK(s) to generate MarkBook.apk"
-          : "1. Place MarkBook.html as www/index.html | 2. Run: npx cap add ios && npx cap copy ios | 3. Open Xcode -> Product -> Archive to build MarkBook for iOS"
+          ? "1. Place MarkBook.html as www/index.html | 2. Run: npx cap init MarkBook com.markbook.omr && npx cap add android && npx cap copy && cd android && ./gradlew assembleDebug"
+          : "1. Place MarkBook.html as www/index.html | 2. Run: npx cap init MarkBook com.markbook.omr && npx cap add ios && npx cap copy && npx cap open ios"
       };
       const filename = platform === "android" ? "MarkBook_Android_APK_Config.json" : "MarkBook_iOS_Xcode_Config.json";
-      downloadTextFile(filename, JSON.stringify(capacitorConfig, null, 2), "application/json");
+      downloadTextFile(filename, JSON.stringify(config, null, 2), "application/json;charset=utf-8");
       showToast(`Downloaded ${filename}!`);
     }
 
+    let toastTimer = null;
     function showToast(msg) {
-      const banner = document.getElementById("toastBanner");
-      document.getElementById("toastMessage").textContent = msg;
-      banner.classList.remove("hidden");
-      clearTimeout(window._toastTimer);
-      window._toastTimer = setTimeout(() => banner.classList.add("hidden"), 4500);
+      const el = document.getElementById("toastBanner");
+      el.textContent = msg;
+      el.classList.remove("hidden");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.classList.add("hidden"), 4500);
     }
 
     // =========================================================================
@@ -833,7 +908,6 @@
     // =========================================================================
     let authMode = "signin";
     let activeTeacherProfile = null;
-    let simulatedOffline = false;
 
     function setAuthMode(mode) {
       authMode = mode;
@@ -866,7 +940,7 @@
       const clean = rawInput.trim().toLowerCase();
       if (clean.includes("@")) return clean;
       const safeUser = clean.replace(/[^a-z0-9._-]/g, "");
-      return `${safeUser}@markbook.pvnj`;
+      return `${safeUser}@markbook.local`;
     }
 
     async function handleUsernamePasswordAuth(e) {
@@ -881,25 +955,26 @@
         return showAuthError("Enter a valid username/email and a password of at least 6 characters.");
       }
 
+      if (!auth) {
+        return enterOfflineDemoMode(rawUser);
+      }
+
       const btn = document.getElementById("authSubmitBtn");
       btn.disabled = true;
       btn.textContent = authMode === "register" ? "Creating Account..." : "Signing In...";
 
       try {
-        if (!auth) throw new Error("Firebase unavailable in offline sandbox");
         if (authMode === "register") {
           const cred = await auth.createUserWithEmailAndPassword(email, pass);
           const fullName = document.getElementById("regFullName").value.trim() || rawUser;
           await cred.user.updateProfile({ displayName: fullName });
-          unlockWorkspaceForUser(cred.user);
+          unlockWorkspaceForUser({ uid: cred.user.uid, displayName: fullName, email });
         } else {
           const cred = await auth.signInWithEmailAndPassword(email, pass);
           unlockWorkspaceForUser(cred.user);
         }
       } catch (err) {
-        const displayName = (authMode === "register" && document.getElementById("regFullName").value.trim()) || rawUser;
-        unlockWorkspaceForUser({ uid: "local_" + rawUser.toLowerCase().replace(/[^a-z0-9]/g, "_"), displayName, email });
-        showToast("Signed in using local offline profile.");
+        showAuthError(err.message);
       } finally {
         btn.disabled = false;
         btn.textContent = authMode === "register" ? "Create Teacher Account" : "Sign In with Username & Password";
@@ -908,45 +983,49 @@
 
     async function signInWithGoogle() {
       document.getElementById("authGateAlert").classList.add("hidden");
+      if (!auth) {
+        return showAuthError("Firebase Auth unavailable in sandbox. Use Quick Preview (Offline Teacher Mode).");
+      }
       try {
-        if (!auth) throw new Error("Popup blocked in preview sandbox");
         const provider = new firebase.auth.GoogleAuthProvider();
         const result = await auth.signInWithPopup(provider);
         unlockWorkspaceForUser(result.user);
       } catch (err) {
-        showAuthError("Google popup blocked in embedded preview—use 'Quick Preview (Offline Teacher Mode)' below or open in a full browser tab.");
+        showAuthError("Google Sign-In failed: " + err.message);
       }
     }
 
-    function enterDemoOfflineSession() {
-      const demoUser = { uid: "demo_teacher_pvnj", displayName: "Teacher Juan Dela Cruz (Demo)" };
-      unlockWorkspaceForUser(demoUser);
-      seedInitialDemoDataIfEmpty();
+    function enterOfflineDemoMode(customName) {
+      const label = customName || "Teacher (Offline Mode)";
+      unlockWorkspaceForUser({ uid: "offline_demo_teacher", displayName: label, isDemo: true });
     }
 
     function unlockWorkspaceForUser(user) {
-      const displayLabel = user.displayName || (user.email ? user.email.replace("@markbook.pvnj", "") : "Teacher");
-      activeTeacherProfile = { uid: user.uid, label: displayLabel };
-      localStorage.setItem("pvnj_cached_teacher_v1", JSON.stringify(activeTeacherProfile));
+      const displayLabel = user.displayName || (user.email ? user.email.replace("@markbook.local", "") : "Teacher");
+      activeTeacherProfile = { uid: user.uid, label: displayLabel, isDemo: !!user.isDemo };
+      localStorage.setItem("markbook_cached_teacher_v1", JSON.stringify(activeTeacherProfile));
 
       document.getElementById("headerUserDisplay").textContent = displayLabel;
       document.getElementById("authGateOverlay").classList.add("hidden");
       document.getElementById("appMainShell").classList.remove("hidden");
 
-      ensureDefaultSectionsExist();
-      refreshAllSectionDropdowns("Grade 8 - Rizal");
+      seedInitialDemoDataIfEmpty();
+      populateSectionDropdowns();
       onContextChange();
       renderExamLibrary();
       updateNetworkAndQueueUI();
-      if (isAppOnline() && !user.uid.startsWith("demo_") && !user.uid.startsWith("local_")) {
+
+      if (navigator.onLine && !activeTeacherProfile.isDemo && db) {
         pullCloudWorkspace();
         flushOfflineSyncQueue(false);
       }
     }
 
     async function signOutTeacher() {
-      if (auth) await auth.signOut().catch(() => {});
-      localStorage.removeItem("pvnj_cached_teacher_v1");
+      if (auth && (!activeTeacherProfile || !activeTeacherProfile.isDemo)) {
+        await auth.signOut().catch(() => {});
+      }
+      localStorage.removeItem("markbook_cached_teacher_v1");
       activeTeacherProfile = null;
       document.getElementById("appMainShell").classList.add("hidden");
       document.getElementById("authGateOverlay").classList.remove("hidden");
@@ -957,124 +1036,24 @@
         if (user) {
           unlockWorkspaceForUser(user);
         } else {
-          const cached = localStorage.getItem("pvnj_cached_teacher_v1");
+          const cached = localStorage.getItem("markbook_cached_teacher_v1");
           if (cached) {
-            unlockWorkspaceForUser(JSON.parse(cached));
+            const parsed = JSON.parse(cached);
+            if (parsed.isDemo || !navigator.onLine) {
+              unlockWorkspaceForUser(parsed);
+            }
           }
         }
       });
     }
 
-    function seedInitialDemoDataIfEmpty() {
-      ensureDefaultSectionsExist();
-      refreshAllSectionDropdowns("Grade 8 - Rizal");
-
-      const secId = getSectionId("Grade 8 - Rizal");
-      const rosters = readLocal("ROSTERS", {});
-      if (!rosters[secId] || !rosters[secId].length) {
-        rosters[secId] = [
-          { section: "Grade 8 - Rizal", rollNumber: "01", studentName: "Dela Cruz, Juan" },
-          { section: "Grade 8 - Rizal", rollNumber: "02", studentName: "Santos, Maria Clara" },
-          { section: "Grade 8 - Rizal", rollNumber: "03", studentName: "Reyes, Jose Pedro" },
-          { section: "Grade 8 - Rizal", rollNumber: "04", studentName: "Mendoza, Angela" }
-        ];
-        writeLocal("ROSTERS", rosters);
-      }
-
-      const exams = readLocal("EXAMS", {});
-      const examId = getExamId();
-      const sampleKey = [
-        "A", "C", "B", "D", "A", "B", "C", "D", "B", "A",
-        "D", "C", "A", "B", "D", "C", "A", "D", "B", "C"
-      ];
-      const defaultParts = [
-        { id: "part_1", title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 10 },
-        { id: "part_2", title: "Part II. Application & Analysis", startItem: 11, endItem: 20 }
-      ];
-
-      if (!exams[examId]) {
-        document.getElementById("itemCount").value = 20;
-        answerKey = [...sampleKey];
-        examParts = JSON.parse(JSON.stringify(defaultParts));
-        renderExamPartsUI();
-        buildKeyGrid();
-
-        exams[examId] = {
-          examId,
-          section: "Grade 8 - Rizal",
-          examTitle: "Quarterly Assessment",
-          examDate: new Date().toISOString().split("T")[0],
-          status: "Active",
-          testType: "MCQ",
-          choiceCount: 4,
-          rollDigits: 2,
-          itemCount: sampleKey.length,
-          answerKey: [...sampleKey],
-          examParts: JSON.parse(JSON.stringify(defaultParts))
-        };
-        writeLocal("EXAMS", exams);
-      }
-
-      const allScans = readLocal("SCANS", {});
-      if (!allScans[examId] || Object.keys(allScans[examId]).length === 0) {
-        allScans[examId] = {
-          "01": {
-            timestamp: new Date().toLocaleString(),
-            section: "Grade 8 - Rizal",
-            rollNumber: "01",
-            studentName: "Dela Cruz, Juan",
-            score: 18,
-            total: 20,
-            responses: ["A", "C", "B", "D", "A", "B", "C", "D", "B", "A", "D", "C", "A", "B", "D", "C", "B", "D", "A", "C"],
-            synced: true
-          },
-          "02": {
-            timestamp: new Date().toLocaleString(),
-            section: "Grade 8 - Rizal",
-            rollNumber: "02",
-            studentName: "Santos, Maria Clara",
-            score: 15,
-            total: 20,
-            responses: ["A", "C", "B", "A", "A", "B", "C", "D", "B", "C", "D", "C", "A", "D", "D", "C", "B", "D", "A", "C"],
-            synced: true
-          },
-          "03": {
-            timestamp: new Date().toLocaleString(),
-            section: "Grade 8 - Rizal",
-            rollNumber: "03",
-            studentName: "Reyes, Jose Pedro",
-            score: 12,
-            total: 20,
-            responses: ["A", "B", "B", "A", "C", "B", "C", "A", "B", "C", "D", "C", "A", "D", "B", "C", "B", "D", "A", "C"],
-            synced: true
-          }
-        };
-        writeLocal("SCANS", allScans);
-      }
-
-      loadSectionRoster();
-      renderExamLibrary();
-      renderResultsTable();
-      renderItemAnalysis();
-    }
-
     // =========================================================================
-    // 3. LOCAL DEVICE STORAGE & AUTOMATIC OFFLINE-TO-CLOUD SYNC QUEUE
+    // 3. LOCAL DEVICE STORAGE, MULTI-SECTION MANAGEMENT & SYNC QUEUE
     // =========================================================================
-    function isAppOnline() {
-      return navigator.onLine && !simulatedOffline;
-    }
-
-    function toggleSimulatedNetwork() {
-      simulatedOffline = !simulatedOffline;
-      updateNetworkAndQueueUI();
-      if (isAppOnline()) {
-        flushOfflineSyncQueue(false);
-        showToast("Back Online! Automatically syncing queued items...");
-      } else {
-        showToast("Simulated Offline Mode ON — All scans & edits will save locally and queue for sync.");
-      }
-    }
+    let examParts = [
+      { title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 20 },
+      { title: "Part II. Application & Analysis", startItem: 21, endItem: 40 }
+    ];
 
     function getScopedKey(base) {
       const uid = activeTeacherProfile ? activeTeacherProfile.uid : "guest";
@@ -1094,13 +1073,129 @@
       localStorage.setItem(getScopedKey(baseKey), JSON.stringify(value));
     }
 
+    function seedInitialDemoDataIfEmpty() {
+      const sections = readLocal("SECTIONS", null);
+      if (!sections) {
+        writeLocal("SECTIONS", ["Grade 8 - Rizal", "Grade 8 - Bonifacio"]);
+      }
+
+      const rosters = readLocal("ROSTERS", null);
+      if (!rosters) {
+        writeLocal("ROSTERS", {
+          "GRADE-8-RIZAL": [
+            { section: "Grade 8 - Rizal", rollNumber: "01", studentName: "Dela Cruz, Juan" },
+            { section: "Grade 8 - Rizal", rollNumber: "02", studentName: "Santos, Maria Clara" },
+            { section: "Grade 8 - Rizal", rollNumber: "03", studentName: "Reyes, Pedro" }
+          ],
+          "GRADE-8-BONIFACIO": [
+            { section: "Grade 8 - Bonifacio", rollNumber: "01", studentName: "Mabini, Apolinario" },
+            { section: "Grade 8 - Bonifacio", rollNumber: "02", studentName: "Silang, Gabriela" }
+          ]
+        });
+      }
+
+      const exams = readLocal("EXAMS", null);
+      if (!exams) {
+        const defaultKey = Array.from({ length: 40 }, (_, i) => ["A", "B", "C", "D"][i % 4]);
+        const defaultExamId = "GRADE-8-RIZAL__QUARTERLY-ASSESSMENT";
+        writeLocal("EXAMS", {
+          [defaultExamId]: {
+            examId: defaultExamId,
+            section: "Grade 8 - Rizal",
+            examTitle: "Quarterly Assessment",
+            examDate: new Date().toISOString().slice(0, 10),
+            status: "Active",
+            testType: "MCQ",
+            choiceCount: 4,
+            rollDigits: 2,
+            itemCount: 40,
+            examParts: [
+              { title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 20 },
+              { title: "Part II. Application & Analysis", startItem: 21, endItem: 40 }
+            ],
+            answerKey: defaultKey
+          }
+        });
+      }
+    }
+
+    function getAllSectionsList() {
+      const saved = readLocal("SECTIONS", ["Grade 8 - Rizal"]);
+      const rosterSecs = Object.values(readLocal("ROSTERS", {})).flat().map((s) => s.section).filter(Boolean);
+      const examSecs = Object.values(readLocal("EXAMS", {})).map((e) => e.section).filter(Boolean);
+      const merged = Array.from(new Set([...saved, ...rosterSecs, ...examSecs]));
+      return merged.length ? merged : ["Grade 8 - Rizal"];
+    }
+
+    function populateSectionDropdowns(preferredSection) {
+      const sections = getAllSectionsList();
+      const currentVal = preferredSection || document.getElementById("activeSection").value || sections[0];
+
+      const activeSelect = document.getElementById("activeSection");
+      activeSelect.innerHTML = sections
+        .map((sec) => `<option value="${sec}" ${sec === currentVal ? "selected" : ""}>${sec}</option>`)
+        .join("") + `<option value="__ADD_NEW__">+ Add New Section / Class...</option>`;
+
+      const singleSelect = document.getElementById("singleRosterSectionSelect");
+      const bulkSelect = document.getElementById("bulkRosterSectionSelect");
+      const optionsHtml = sections
+        .map((sec) => `<option value="${sec}" ${sec === currentVal ? "selected" : ""}>${sec}</option>`)
+        .join("");
+
+      if (singleSelect) singleSelect.innerHTML = optionsHtml;
+      if (bulkSelect) bulkSelect.innerHTML = optionsHtml;
+    }
+
+    function handleActiveSectionDropdown(selectEl) {
+      if (selectEl.value === "__ADD_NEW__") {
+        openNewSectionModal();
+        const sections = getAllSectionsList();
+        selectEl.value = sections[0];
+        return;
+      }
+      syncRosterSectionChoice(selectEl.value);
+    }
+
+    function syncRosterSectionChoice(sectionName) {
+      document.getElementById("activeSection").value = sectionName;
+      const singleSelect = document.getElementById("singleRosterSectionSelect");
+      const bulkSelect = document.getElementById("bulkRosterSectionSelect");
+      if (singleSelect) singleSelect.value = sectionName;
+      if (bulkSelect) bulkSelect.value = sectionName;
+      onContextChange();
+    }
+
+    function openNewSectionModal() {
+      document.getElementById("newSectionNameInput").value = "";
+      document.getElementById("newSectionModal").classList.remove("hidden");
+      setTimeout(() => document.getElementById("newSectionNameInput").focus(), 50);
+    }
+
+    function confirmAddNewSection() {
+      const rawName = document.getElementById("newSectionNameInput").value.trim();
+      if (!rawName) return showToast("Please enter a valid section or class name.");
+
+      const sections = getAllSectionsList();
+      if (!sections.includes(rawName)) {
+        sections.push(rawName);
+        writeLocal("SECTIONS", sections);
+      }
+
+      document.getElementById("newSectionModal").classList.add("hidden");
+      populateSectionDropdowns(rawName);
+      onContextChange();
+      showToast(`Section "${rawName}" added and selected.`);
+    }
+
     function enqueueSyncTask(task) {
       const outbox = readLocal("OUTBOX", []);
       const filtered = task.dedupeKey ? outbox.filter((t) => t.dedupeKey !== task.dedupeKey) : outbox;
       filtered.push({ ...task, queuedAt: new Date().toISOString() });
       writeLocal("OUTBOX", filtered);
       updateNetworkAndQueueUI();
-      if (isAppOnline()) flushOfflineSyncQueue(false);
+      if (navigator.onLine && activeTeacherProfile && !activeTeacherProfile.isDemo) {
+        flushOfflineSyncQueue(false);
+      }
     }
 
     function updateNetworkAndQueueUI() {
@@ -1109,24 +1204,26 @@
       const syncBtn = document.getElementById("syncNowBtn");
       syncBtn.textContent = `Sync Now (${outbox.length})`;
 
-      if (isAppOnline()) {
+      if (navigator.onLine) {
         if (outbox.length === 0) {
           badge.textContent = "Online • All Synced";
-          badge.className = "text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer";
+          badge.className = "text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full";
         } else {
           badge.textContent = `Online • Syncing (${outbox.length})...`;
-          badge.className = "text-xs bg-sky-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer";
+          badge.className = "text-xs bg-sky-600 text-white font-semibold px-3 py-1 rounded-full";
         }
       } else {
         badge.textContent = `Offline • Saved Locally (${outbox.length} queued)`;
-        badge.className = "text-xs bg-amber-600 text-white font-semibold px-3 py-1 rounded-full cursor-pointer";
+        badge.className = "text-xs bg-amber-600 text-white font-semibold px-3 py-1 rounded-full";
       }
     }
 
     window.addEventListener("online", () => {
       updateNetworkAndQueueUI();
-      flushOfflineSyncQueue(false);
-      pullCloudWorkspace();
+      if (activeTeacherProfile && !activeTeacherProfile.isDemo) {
+        flushOfflineSyncQueue(false);
+        pullCloudWorkspace();
+      }
     });
     window.addEventListener("offline", updateNetworkAndQueueUI);
 
@@ -1136,31 +1233,22 @@
     }
 
     async function flushOfflineSyncQueue(manualClick = false) {
-      if (!isAppOnline()) {
+      if (!navigator.onLine) {
         if (manualClick) showToast("Device is offline. Data is saved locally and will sync automatically once online.");
+        return;
+      }
+
+      if (!db || (activeTeacherProfile && activeTeacherProfile.isDemo)) {
+        writeLocal("OUTBOX", []);
+        updateNetworkAndQueueUI();
+        if (manualClick) showToast("All local records verified and stored on this device!");
         return;
       }
 
       const outbox = readLocal("OUTBOX", []);
       if (!outbox.length) {
         updateNetworkAndQueueUI();
-        if (manualClick) showToast("All device records are already synced!");
-        return;
-      }
-
-      const isDemoOrLocal = activeTeacherProfile && (activeTeacherProfile.uid.startsWith("demo_") || activeTeacherProfile.uid.startsWith("local_"));
-      if (isDemoOrLocal) {
-        const allScans = readLocal("SCANS", {});
-        outbox.forEach((task) => {
-          if (task.type === "SAVE_SCAN" && allScans[task.examId]?.[task.record.rollNumber]) {
-            allScans[task.examId][task.record.rollNumber].synced = true;
-          }
-        });
-        writeLocal("SCANS", allScans);
-        writeLocal("OUTBOX", []);
-        updateNetworkAndQueueUI();
-        renderResultsTable();
-        if (manualClick) showToast("Offline demo queue flushed and marked synced!");
+        if (manualClick) showToast("All device records are already synced with Cloud and Google Sheets!");
         return;
       }
 
@@ -1182,8 +1270,8 @@
                 section: task.exam.section,
                 examTitle: task.exam.examTitle,
                 testType: task.exam.testType === "TF" ? "True or False" : `MCQ (${task.exam.choiceCount} Choices)`,
-                answerKey: task.exam.answerKey,
-                examParts: task.exam.examParts || []
+                examParts: task.exam.examParts || [],
+                answerKey: task.exam.answerKey
               })
             });
           } else if (task.type === "SAVE_ROSTER") {
@@ -1223,28 +1311,22 @@
       updateNetworkAndQueueUI();
       renderResultsTable();
       if (manualClick && remaining.length === 0) {
-        showToast("Sync complete! All offline scans, rosters, and exams are updated.");
+        showToast("Sync complete! All offline scans, rosters, and exams are updated in Cloud and Google Sheets.");
       }
     }
 
     async function pullCloudWorkspace() {
-      if (!isAppOnline() || !activeTeacherProfile || !db) return;
+      if (!navigator.onLine || !activeTeacherProfile || activeTeacherProfile.isDemo || !db) return;
       try {
         const scope = getTeacherScope();
         const examsSnap = await db.collection(`${scope}/omr_exams`).get();
         const localExams = readLocal("EXAMS", {});
-        examsSnap.forEach((doc) => {
-          localExams[doc.id] = doc.data();
-          if (doc.data().section) registerSectionName(doc.data().section);
-        });
+        examsSnap.forEach((doc) => { localExams[doc.id] = doc.data(); });
         writeLocal("EXAMS", localExams);
 
         const rostersSnap = await db.collection(`${scope}/rosters`).get();
         const localRosters = readLocal("ROSTERS", {});
-        rostersSnap.forEach((doc) => {
-          localRosters[doc.id] = doc.data().students || [];
-          if (doc.data().section) registerSectionName(doc.data().section);
-        });
+        rostersSnap.forEach((doc) => { localRosters[doc.id] = doc.data().students || []; });
         writeLocal("ROSTERS", localRosters);
 
         const activeExamId = getExamId();
@@ -1254,7 +1336,7 @@
         scansSnap.forEach((doc) => { allScans[activeExamId][doc.id] = { ...doc.data(), synced: true }; });
         writeLocal("SCANS", allScans);
 
-        refreshAllSectionDropdowns(document.getElementById("activeSection").value);
+        populateSectionDropdowns();
         renderExamLibrary();
         loadSectionRoster();
         renderResultsTable();
@@ -1265,130 +1347,13 @@
     }
 
     // =========================================================================
-    // 4. CORE OMR APP LOGIC & MULTI-SECTION SELECTORS
+    // 4. EXAM PARTS, ANSWER KEY, A4 OMR SHEET, SCANNER & ITEM ANALYSIS
     // =========================================================================
     const ALL_LETTERS = ["A", "B", "C", "D", "E", "F", "G", "H", "I", "J"];
     let answerKey = [];
-    let examParts = [
-      { id: "part_1", title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 10 },
-      { id: "part_2", title: "Part II. Application & Analysis", startItem: 11, endItem: 20 }
-    ];
     let sectionStudents = [];
-    let cvReady = false;
-    let pendingSectionDropdownTarget = "activeSection";
 
     document.getElementById("examDate").valueAsDate = new Date();
-
-    function onOpenCvReady() {
-      cvReady = true;
-      const badge = document.getElementById("cvStatus");
-      badge.textContent = "OpenCV Ready";
-      badge.className = "text-xs bg-emerald-500 text-white font-semibold px-3 py-1 rounded-full";
-    }
-
-    // --- Section / Class Directory Management ---
-    function getSectionId(sectionName) {
-      const name = sectionName || document.getElementById("activeSection").value || "GENERAL";
-      return name.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "GENERAL";
-    }
-
-    function getAllSectionsList() {
-      const savedList = readLocal("SECTIONS_LIST", []);
-      const rosters = readLocal("ROSTERS", {});
-      const exams = readLocal("EXAMS", {});
-      const set = new Set(savedList);
-
-      Object.values(rosters).forEach((stuArr) => {
-        if (Array.isArray(stuArr)) {
-          stuArr.forEach((s) => { if (s.section) set.add(s.section.trim()); });
-        }
-      });
-      Object.values(exams).forEach((ex) => {
-        if (ex && ex.section) set.add(ex.section.trim());
-      });
-
-      if (set.size === 0) {
-        set.add("Grade 8 - Rizal");
-      }
-      const list = Array.from(set).sort((a, b) => a.localeCompare(b));
-      writeLocal("SECTIONS_LIST", list);
-      return list;
-    }
-
-    function ensureDefaultSectionsExist() {
-      const list = readLocal("SECTIONS_LIST", []);
-      if (!list.length) {
-        writeLocal("SECTIONS_LIST", ["Grade 8 - Rizal", "Grade 8 - Bonifacio"]);
-      }
-    }
-
-    function registerSectionName(name) {
-      const clean = String(name || "").trim();
-      if (!clean) return null;
-      const list = getAllSectionsList();
-      if (!list.some((s) => s.toLowerCase() === clean.toLowerCase())) {
-        list.push(clean);
-        list.sort((a, b) => a.localeCompare(b));
-        writeLocal("SECTIONS_LIST", list);
-      }
-      return list.find((s) => s.toLowerCase() === clean.toLowerCase()) || clean;
-    }
-
-    function refreshAllSectionDropdowns(preferredSection) {
-      const sections = getAllSectionsList();
-      const dropdownIds = ["activeSection", "rosterTargetSectionSingle", "rosterTargetSectionBulk"];
-
-      dropdownIds.forEach((id) => {
-        const selectEl = document.getElementById(id);
-        if (!selectEl) return;
-        const currentVal = preferredSection || selectEl.value || sections[0];
-        selectEl.innerHTML = sections
-          .map((sec) => `<option value="${sec.replace(/"/g, "&quot;")}">${sec}</option>`)
-          .join("") + `<option value="__ADD_NEW__">+ Add New Section / Class...</option>`;
-
-        if (sections.includes(currentVal)) {
-          selectEl.value = currentVal;
-        } else {
-          selectEl.value = sections[0];
-        }
-      });
-    }
-
-    function handleSectionDropdownChange(selectEl, sourceId) {
-      if (selectEl.value === "__ADD_NEW__") {
-        const currentActive = document.getElementById("rosterSectionLabel").textContent || getAllSectionsList()[0];
-        selectEl.value = currentActive;
-        openAddSectionModal(sourceId);
-        return;
-      }
-      const chosenSection = selectEl.value;
-      refreshAllSectionDropdowns(chosenSection);
-      onContextChange();
-    }
-
-    function openAddSectionModal(targetDropdownId) {
-      pendingSectionDropdownTarget = targetDropdownId || "activeSection";
-      document.getElementById("newSectionNameInput").value = "";
-      document.getElementById("addSectionModal").classList.remove("hidden");
-      setTimeout(() => document.getElementById("newSectionNameInput").focus(), 50);
-    }
-
-    function closeAddSectionModal() {
-      document.getElementById("addSectionModal").classList.add("hidden");
-    }
-
-    function confirmAddNewSection() {
-      const raw = document.getElementById("newSectionNameInput").value.trim();
-      if (!raw) {
-        showToast("Please enter a valid section or class name.");
-        return;
-      }
-      const canonical = registerSectionName(raw);
-      closeAddSectionModal();
-      refreshAllSectionDropdowns(canonical);
-      onContextChange();
-      showToast(`Section "${canonical}" created and selected!`);
-    }
 
     function getActiveOptions() {
       const type = document.getElementById("testType").value;
@@ -1403,6 +1368,11 @@
       return `${sec}__${title}`;
     }
 
+    function getSectionId(customSectionName) {
+      const name = customSectionName || document.getElementById("activeSection").value;
+      return String(name || "GENERAL").trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "GENERAL";
+    }
+
     function onContextChange() {
       const sec = document.getElementById("activeSection").value.trim() || "Grade 8 - Rizal";
       const title = document.getElementById("examTitle").value.trim() || "Assessment";
@@ -1410,6 +1380,12 @@
       document.getElementById("scanSectionHint").textContent = sec;
       document.getElementById("resultsHeaderLabel").textContent = `${sec} — ${title}`;
       document.getElementById("analysisHeaderLabel").textContent = `${sec} — ${title}`;
+
+      const singleSelect = document.getElementById("singleRosterSectionSelect");
+      const bulkSelect = document.getElementById("bulkRosterSectionSelect");
+      if (singleSelect && singleSelect.value !== sec) singleSelect.value = sec;
+      if (bulkSelect && bulkSelect.value !== sec) bulkSelect.value = sec;
+
       loadSectionRoster();
       renderResultsTable();
       renderItemAnalysis();
@@ -1427,10 +1403,97 @@
       activeBtn.classList.add("bg-blue-900", "text-yellow-400");
 
       if (tabName === "library") renderExamLibrary();
-      if (tabName === "roster") refreshAllSectionDropdowns(document.getElementById("activeSection").value);
+      if (tabName === "roster") loadSectionRoster();
+      if (tabName === "setup") {
+        renderExamPartsEditor();
+        buildKeyGrid();
+      }
       if (tabName === "sheet") renderPrintableSheet();
       if (tabName === "results") renderResultsTable();
       if (tabName === "analysis") renderItemAnalysis();
+    }
+
+    // --- Exam Parts / Sub-Sections Management ---
+    function getPartForItem(itemNum) {
+      for (const p of examParts) {
+        if (itemNum >= p.startItem && itemNum <= p.endItem) {
+          return p;
+        }
+      }
+      return null;
+    }
+
+    function renderExamPartsEditor() {
+      const container = document.getElementById("examPartsList");
+      const totalItems = parseInt(document.getElementById("itemCount").value) || 40;
+      container.innerHTML = "";
+
+      examParts.forEach((part, idx) => {
+        const row = document.createElement("div");
+        row.className = "grid grid-cols-12 gap-2 items-center bg-white border rounded-lg p-2";
+        row.innerHTML = `
+          <div class="col-span-6 sm:col-span-7">
+            <input type="text" value="${part.title}" onchange="updateExamPart(${idx}, 'title', this.value)" placeholder="Part Title (e.g., Part I. Multiple Choice)" class="w-full border rounded px-2.5 py-1 text-xs font-semibold text-blue-950" />
+          </div>
+          <div class="col-span-2">
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-500 font-bold">From</span>
+              <input type="number" min="1" max="${totalItems}" value="${part.startItem}" onchange="updateExamPart(${idx}, 'startItem', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-mono text-center" />
+            </div>
+          </div>
+          <div class="col-span-2">
+            <div class="flex items-center gap-1">
+              <span class="text-[10px] text-slate-500 font-bold">To</span>
+              <input type="number" min="1" max="${totalItems}" value="${part.endItem}" onchange="updateExamPart(${idx}, 'endItem', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-mono text-center" />
+            </div>
+          </div>
+          <div class="col-span-2 sm:col-span-1 text-right">
+            <button type="button" onclick="removeExamPart(${idx})" class="text-xs text-red-600 hover:underline font-bold px-1">Remove</button>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+    }
+
+    function updateExamPart(idx, field, value) {
+      if (!examParts[idx]) return;
+      if (field === "title") {
+        examParts[idx].title = value.trim() || `Part ${idx + 1}`;
+      } else {
+        examParts[idx][field] = Math.max(1, parseInt(value) || 1);
+      }
+      buildKeyGrid();
+      renderPrintableSheet();
+    }
+
+    function addExamPart() {
+      const totalItems = parseInt(document.getElementById("itemCount").value) || 40;
+      const lastEnd = examParts.length ? examParts[examParts.length - 1].endItem : 0;
+      const nextStart = Math.min(totalItems, lastEnd + 1);
+      const roman = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"][examParts.length] || (examParts.length + 1);
+      examParts.push({
+        title: `Part ${roman}. Section ${examParts.length + 1}`,
+        startItem: nextStart,
+        endItem: totalItems
+      });
+      renderExamPartsEditor();
+      buildKeyGrid();
+      renderPrintableSheet();
+    }
+
+    function removeExamPart(idx) {
+      examParts.splice(idx, 1);
+      renderExamPartsEditor();
+      buildKeyGrid();
+      renderPrintableSheet();
+    }
+
+    function resetDefaultParts() {
+      const totalItems = parseInt(document.getElementById("itemCount").value) || 40;
+      examParts = [{ title: "Part I. General Assessment", startItem: 1, endItem: totalItems }];
+      renderExamPartsEditor();
+      buildKeyGrid();
+      renderPrintableSheet();
     }
 
     function saveExamOfflineFirst() {
@@ -1445,8 +1508,8 @@
         choiceCount: parseInt(document.getElementById("choiceCount").value) || 4,
         rollDigits: parseInt(document.getElementById("rollDigits").value) || 2,
         itemCount: answerKey.length,
-        answerKey: [...answerKey],
-        examParts: getNormalizedExamParts(answerKey.length)
+        examParts: JSON.parse(JSON.stringify(examParts)),
+        answerKey: [...answerKey]
       };
 
       const exams = readLocal("EXAMS", {});
@@ -1455,7 +1518,7 @@
       renderExamLibrary();
 
       enqueueSyncTask({ type: "SAVE_EXAM", dedupeKey: `EXAM_${examId}`, exam: examObj });
-      showToast(`Saved "${examObj.section} — ${examObj.examTitle}"${isAppOnline() ? " and synced to cloud" : " locally (queued for sync)"}.`);
+      showToast(`Saved "${examObj.section} — ${examObj.examTitle}" to device storage.`);
     }
 
     function renderExamLibrary() {
@@ -1472,7 +1535,7 @@
       exams.forEach((ex) => {
         const scanCount = Object.keys(allScans[ex.examId] || {}).length;
         const isDone = ex.status === "Completed";
-        const partCount = Array.isArray(ex.examParts) && ex.examParts.length ? ` • ${ex.examParts.length} Parts` : "";
+        const partsCount = (ex.examParts || []).length;
         grid.innerHTML += `
           <div class="border rounded-xl p-4 bg-slate-50 flex flex-col justify-between space-y-3">
             <div>
@@ -1482,12 +1545,11 @@
               </div>
               <h3 class="font-bold text-blue-950 text-sm mt-2">${ex.examTitle}</h3>
               <p class="text-xs font-semibold text-blue-700">${ex.section}</p>
-              <p class="text-[11px] text-slate-500 mt-1">${ex.itemCount} Items${partCount} • ${ex.testType === "TF" ? "True/False" : ex.choiceCount + " Choices"} • ${scanCount} Graded</p>
+              <p class="text-[11px] text-slate-500 mt-1">${ex.itemCount} Items • ${partsCount} Part(s) • ${scanCount} Graded</p>
             </div>
-            <div class="flex gap-1.5 pt-2 border-t">
-              <button type="button" onclick="openSavedExam('${ex.examId}', 'setup')" class="flex-1 bg-blue-900 text-yellow-400 py-1.5 rounded text-xs font-bold">Key</button>
-              <button type="button" onclick="openSavedExam('${ex.examId}', 'results')" class="flex-1 bg-slate-800 text-white py-1.5 rounded text-xs font-bold">Scores (${scanCount})</button>
-              <button type="button" onclick="openSavedExam('${ex.examId}', 'analysis')" class="flex-1 bg-emerald-700 text-white py-1.5 rounded text-xs font-bold">Analysis</button>
+            <div class="flex gap-2 pt-2 border-t">
+              <button type="button" onclick="openSavedExam('${ex.examId}', 'setup')" class="flex-1 bg-blue-900 text-yellow-400 py-1.5 rounded text-xs font-bold">Review Key</button>
+              <button type="button" onclick="openSavedExam('${ex.examId}', 'analysis')" class="flex-1 bg-emerald-700 text-white py-1.5 rounded text-xs font-bold">Analysis (${scanCount})</button>
             </div>
           </div>
         `;
@@ -1499,8 +1561,8 @@
       const ex = exams[examId];
       if (!ex) return;
 
-      const canonicalSec = registerSectionName(ex.section);
-      refreshAllSectionDropdowns(canonicalSec);
+      populateSectionDropdowns(ex.section);
+      document.getElementById("activeSection").value = ex.section;
       document.getElementById("examTitle").value = ex.examTitle;
       if (ex.examDate) document.getElementById("examDate").value = ex.examDate;
       document.getElementById("examStatus").value = ex.status || "Active";
@@ -1508,10 +1570,13 @@
       if (ex.choiceCount) document.getElementById("choiceCount").value = ex.choiceCount;
       if (ex.rollDigits) document.getElementById("rollDigits").value = ex.rollDigits;
       document.getElementById("itemCount").value = ex.itemCount || ex.answerKey.length;
+      examParts = Array.isArray(ex.examParts) && ex.examParts.length
+        ? JSON.parse(JSON.stringify(ex.examParts))
+        : [{ title: "Part I. General Assessment", startItem: 1, endItem: ex.itemCount || ex.answerKey.length }];
+
       onTestTypeChange();
       answerKey = [...ex.answerKey];
-      examParts = Array.isArray(ex.examParts) ? JSON.parse(JSON.stringify(ex.examParts)) : [];
-      renderExamPartsUI();
+      renderExamPartsEditor();
       buildKeyGrid();
       onContextChange();
       switchTab(targetTab);
@@ -1522,13 +1587,13 @@
       document.getElementById("examStatus").value = "Active";
       document.getElementById("examDate").valueAsDate = new Date();
       answerKey = [];
-      examParts = [];
-      renderExamPartsUI();
+      resetDefaultParts();
       buildKeyGrid();
       onContextChange();
       switchTab("setup");
     }
 
+    // --- Section Roster Management ---
     function formatAndValidateRoll(raw) {
       let clean = String(raw || "").trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
       if (clean.length === 1) clean = "0" + clean;
@@ -1537,56 +1602,54 @@
     }
 
     function loadSectionRoster() {
-      const activeSec = document.getElementById("activeSection").value.trim() || "Grade 8 - Rizal";
-      const secId = getSectionId(activeSec);
+      const secId = getSectionId();
       const allRosters = readLocal("ROSTERS", {});
       sectionStudents = (allRosters[secId] || []).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
       renderRosterTable();
     }
 
     function persistSectionRoster(updatedList, targetSectionName) {
-      const section = (targetSectionName || document.getElementById("activeSection").value).trim();
+      const section = targetSectionName || document.getElementById("activeSection").value.trim();
       const secId = getSectionId(section);
       const allRosters = readLocal("ROSTERS", {});
       allRosters[secId] = updatedList;
       writeLocal("ROSTERS", allRosters);
 
-      refreshAllSectionDropdowns(section);
-      onContextChange();
+      const sections = getAllSectionsList();
+      if (!sections.includes(section)) {
+        sections.push(section);
+        writeLocal("SECTIONS", sections);
+      }
+      populateSectionDropdowns(section);
+      loadSectionRoster();
 
       enqueueSyncTask({ type: "SAVE_ROSTER", dedupeKey: `ROSTER_${secId}`, secId, section, students: updatedList });
     }
 
     function addSingleStudent() {
-      const targetSec = document.getElementById("rosterTargetSectionSingle").value;
-      if (!targetSec || targetSec === "__ADD_NEW__") return openAddSectionModal("rosterTargetSectionSingle");
-
       const roll = formatAndValidateRoll(document.getElementById("stuRollInput").value);
       const name = document.getElementById("stuNameInput").value.trim();
+      const targetSection = document.getElementById("singleRosterSectionSelect").value.trim();
       if (!roll) return showToast("Roll number must be 2 to 5 alphanumeric characters.");
-      if (!name) return showToast("Please enter the student's full name.");
+      if (!name) return showToast("Please enter the student's name.");
 
-      const secId = getSectionId(targetSec);
+      const secId = getSectionId(targetSection);
       const allRosters = readLocal("ROSTERS", {});
       const currentList = allRosters[secId] || [];
-
       const filtered = currentList.filter((s) => s.rollNumber !== roll);
-      filtered.push({ section: targetSec, rollNumber: roll, studentName: name });
-      persistSectionRoster(filtered, targetSec);
+      filtered.push({ section: targetSection, rollNumber: roll, studentName: name });
 
+      persistSectionRoster(filtered, targetSection);
       document.getElementById("stuRollInput").value = "";
       document.getElementById("stuNameInput").value = "";
-      showToast(`Registered ${name} (Roll ${roll}) to ${targetSec}.`);
+      showToast(`Registered ${name} (Roll ${roll}) to ${targetSection}.`);
     }
 
     function bulkImportStudents() {
-      const targetSec = document.getElementById("rosterTargetSectionBulk").value;
-      if (!targetSec || targetSec === "__ADD_NEW__") return openAddSectionModal("rosterTargetSectionBulk");
-
       const lines = document.getElementById("bulkRosterInput").value.split("\n").map((l) => l.trim()).filter(Boolean);
       if (!lines.length) return showToast("Paste lines in format: RollNumber, Student Name");
-
-      const secId = getSectionId(targetSec);
+      const targetSection = document.getElementById("bulkRosterSectionSelect").value.trim();
+      const secId = getSectionId(targetSection);
       const allRosters = readLocal("ROSTERS", {});
       const currentList = allRosters[secId] || [];
       const map = new Map(currentList.map((s) => [s.rollNumber, s]));
@@ -1598,29 +1661,29 @@
           const roll = formatAndValidateRoll(parts[0]);
           const name = parts.slice(1).join(",").trim();
           if (roll && name) {
-            map.set(roll, { section: targetSec, rollNumber: roll, studentName: name });
+            map.set(roll, { section: targetSection, rollNumber: roll, studentName: name });
             count++;
           }
         }
       });
 
-      persistSectionRoster(Array.from(map.values()), targetSec);
+      persistSectionRoster(Array.from(map.values()), targetSection);
       document.getElementById("bulkRosterInput").value = "";
-      showToast(`Imported ${count} learners into ${targetSec}.`);
+      showToast(`Imported ${count} learners into ${targetSection}.`);
     }
 
     function renderRosterTable() {
       const tbody = document.getElementById("rosterTableBody");
       tbody.innerHTML = "";
       if (!sectionStudents.length) {
-        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-xs text-slate-400">No students registered in this section yet. Use the form above to add learners.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="p-4 text-center text-xs text-slate-400">No students enrolled in this section yet.</td></tr>`;
         return;
       }
       sectionStudents.forEach((s) => {
         tbody.innerHTML += `
           <tr>
             <td class="p-3"><input type="checkbox" class="stu-checkbox" value="${s.rollNumber}" /></td>
-            <td class="p-3 text-xs font-semibold text-blue-800">${s.section}</td>
+            <td class="p-3 text-xs text-slate-600 font-semibold">${s.section}</td>
             <td class="p-3 font-mono font-bold text-blue-900">${s.rollNumber}</td>
             <td class="p-3 font-medium">${s.studentName}</td>
             <td class="p-3 text-right">
@@ -1637,7 +1700,7 @@
 
     function deleteIndividualStudent(rollNumber) {
       persistSectionRoster(sectionStudents.filter((s) => s.rollNumber !== rollNumber));
-      showToast(`Deleted Roll ${rollNumber}.`);
+      showToast(`Removed Roll Number ${rollNumber}.`);
     }
 
     function deleteSelectedStudents() {
@@ -1651,7 +1714,7 @@
     function deleteEntireSectionRoster() {
       if (!sectionStudents.length) return;
       persistSectionRoster([]);
-      showToast("Cleared all students in active section.");
+      showToast("Cleared all learners in active section.");
     }
 
     function lookupStudentByRoll() {
@@ -1665,7 +1728,7 @@
       const allRosters = readLocal("ROSTERS", {});
       const allStudents = Object.values(allRosters).flat();
       enqueueSyncTask({ type: "SYNC_SHEET_ROSTER", dedupeKey: "SYNC_SHEET_ROSTER_ALL", students: allStudents });
-      showToast(isAppOnline() ? "Syncing all section rosters to Google Sheet..." : "Offline: Roster sync queued for internet connection.");
+      showToast(navigator.onLine ? "Syncing all section rosters to Google Sheet..." : "Offline: Roster sync queued.");
     }
 
     function onTestTypeChange() {
@@ -1675,100 +1738,20 @@
       buildKeyGrid();
     }
 
-    // --- Exam Parts / Sub-Sections Helpers ---
-    function getNormalizedExamParts(maxItems) {
-      return examParts
-        .map((p, idx) => {
-          const start = Math.max(1, Math.min(maxItems, parseInt(p.startItem) || 1));
-          const end = Math.max(start, Math.min(maxItems, parseInt(p.endItem) || start));
-          const title = String(p.title || `Part ${idx + 1}`).trim() || `Part ${idx + 1}`;
-          return { id: p.id || `part_${idx + 1}`, title, startItem: start, endItem: end };
-        })
-        .sort((a, b) => a.startItem - b.startItem);
-    }
-
-    function getPartStartingAtItem(itemNum, maxItems) {
-      const normalized = getNormalizedExamParts(maxItems);
-      return normalized.find((p) => p.startItem === itemNum) || null;
-    }
-
-    function getPartContainingItem(itemNum, maxItems) {
-      const normalized = getNormalizedExamParts(maxItems);
-      return normalized.find((p) => itemNum >= p.startItem && itemNum <= p.endItem) || null;
-    }
-
-    function addExamPart() {
-      const maxItems = parseInt(document.getElementById("itemCount").value) || 40;
-      const normalized = getNormalizedExamParts(maxItems);
-      const lastEnd = normalized.length ? normalized[normalized.length - 1].endItem : 0;
-      const nextStart = Math.min(maxItems, lastEnd + 1);
-      const nextEnd = maxItems;
-      const roman = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"][normalized.length] || (normalized.length + 1);
-
-      examParts.push({
-        id: "part_" + Date.now(),
-        title: `Part ${roman}. Section ${normalized.length + 1}`,
-        startItem: nextStart,
-        endItem: nextEnd
-      });
-      renderExamPartsUI();
-      buildKeyGrid();
-    }
-
-    function updateExamPart(index, field, value) {
-      if (!examParts[index]) return;
-      if (field === "title") {
-        examParts[index].title = value;
-      } else {
-        examParts[index][field] = parseInt(value) || 1;
+    function onItemCountChange() {
+      const count = Math.min(100, Math.max(10, parseInt(document.getElementById("itemCount").value) || 40));
+      document.getElementById("itemCount").value = count;
+      if (examParts.length) {
+        examParts[examParts.length - 1].endItem = count;
       }
+      renderExamPartsEditor();
       buildKeyGrid();
-    }
-
-    function removeExamPart(index) {
-      examParts.splice(index, 1);
-      renderExamPartsUI();
-      buildKeyGrid();
-    }
-
-    function renderExamPartsUI() {
-      const container = document.getElementById("examPartsList");
-      if (!container) return;
-      const maxItems = parseInt(document.getElementById("itemCount").value) || 40;
-
-      if (!examParts.length) {
-        container.innerHTML = `<div class="text-[11px] text-slate-500 italic bg-white border border-dashed border-blue-200 rounded-lg px-3 py-2">No exam parts defined — all items will appear in one continuous block. Click "+ Add Exam Part" to split into sections.</div>`;
-        return;
-      }
-
-      container.innerHTML = examParts
-        .map((part, idx) => `
-          <div class="grid grid-cols-12 gap-2 items-center bg-white border border-blue-200 rounded-lg p-2">
-            <div class="col-span-12 sm:col-span-6">
-              <label class="block text-[10px] font-bold text-slate-500 uppercase">Part / Section Title</label>
-              <input type="text" value="${String(part.title || "").replace(/"/g, "&quot;")}" oninput="updateExamPart(${idx}, 'title', this.value)" placeholder="e.g., Part I. Multiple Choice" class="w-full border rounded px-2 py-1 text-xs font-bold text-blue-950" />
-            </div>
-            <div class="col-span-5 sm:col-span-2">
-              <label class="block text-[10px] font-bold text-slate-500 uppercase">From Item</label>
-              <input type="number" min="1" max="${maxItems}" value="${part.startItem}" onchange="updateExamPart(${idx}, 'startItem', this.value)" class="w-full border rounded px-2 py-1 text-xs font-mono font-bold" />
-            </div>
-            <div class="col-span-5 sm:col-span-2">
-              <label class="block text-[10px] font-bold text-slate-500 uppercase">To Item</label>
-              <input type="number" min="1" max="${maxItems}" value="${part.endItem}" onchange="updateExamPart(${idx}, 'endItem', this.value)" class="w-full border rounded px-2 py-1 text-xs font-mono font-bold" />
-            </div>
-            <div class="col-span-2 flex justify-end pt-3 sm:pt-4">
-              <button type="button" onclick="removeExamPart(${idx})" class="text-xs font-bold text-red-600 hover:bg-red-50 px-2 py-1 rounded">Remove</button>
-            </div>
-          </div>
-        `)
-        .join("");
     }
 
     function buildKeyGrid() {
       let count = parseInt(document.getElementById("itemCount").value) || 40;
       count = Math.min(100, Math.max(10, count));
       document.getElementById("itemCount").value = count;
-      renderExamPartsUI();
 
       const options = getActiveOptions();
       const grid = document.getElementById("answerKeyGrid");
@@ -1782,18 +1765,22 @@
       for (let c = 0; c < numCols; c++) {
         const colDiv = document.createElement("div");
         colDiv.className = "space-y-1.5";
+        let currentPartBanner = null;
+
         for (let r = 0; r < rowsPerCol; r++) {
           const idx = c * rowsPerCol + r;
           if (idx >= count) break;
           const itemNum = idx + 1;
-          const startingPart = getPartStartingAtItem(itemNum, count);
-          if (startingPart) {
-            const partTag = document.createElement("div");
-            partTag.className = "bg-blue-900 text-yellow-300 text-[10px] font-bold uppercase px-2 py-1 rounded tracking-wide truncate";
-            partTag.title = `${startingPart.title} (Items ${startingPart.startItem}–${startingPart.endItem})`;
-            partTag.textContent = `${startingPart.title} (${startingPart.startItem}–${startingPart.endItem})`;
-            colDiv.appendChild(partTag);
+          const part = getPartForItem(itemNum);
+
+          if (part && part.title !== currentPartBanner) {
+            currentPartBanner = part.title;
+            const partHeader = document.createElement("div");
+            partHeader.className = "bg-blue-950 text-yellow-300 text-[10px] font-bold px-2 py-1 rounded truncate";
+            partHeader.textContent = part.title;
+            colDiv.appendChild(partHeader);
           }
+
           const card = document.createElement("div");
           card.className = "flex items-center justify-between border rounded px-2.5 py-1 bg-slate-50";
           card.innerHTML = `
@@ -1814,11 +1801,9 @@
       const options = getActiveOptions();
       const rollDigits = parseInt(document.getElementById("rollDigits").value) || 2;
       const sec = document.getElementById("activeSection").value.trim();
-      const normalizedParts = getNormalizedExamParts(count);
 
       document.getElementById("sheetHeaderTitle").textContent = document.getElementById("examTitle").value;
-      const partsNote = normalizedParts.length ? ` • ${normalizedParts.length} Parts` : "";
-      document.getElementById("sheetSubHeader").textContent = `Section: ${sec} • ${type === "TF" ? "True / False" : `Multiple Choice (${options.length} Choices)`} • ${count} Items${partsNote}`;
+      document.getElementById("sheetSubHeader").textContent = `Section: ${sec} • ${type === "TF" ? "True / False" : `Multiple Choice (${options.length} Choices)`} • ${count} Items`;
       document.getElementById("sheetFooterCode").textContent = getExamId();
 
       const rollMatrix = document.getElementById("rollMatrixContainer");
@@ -1833,10 +1818,10 @@
 
       let numCols = options.length >= 8 ? 2 : options.length >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
       const rowsPerCol = Math.ceil(count / numCols);
-      const isCompact = rowsPerCol > 25 || options.length >= 7 || normalizedParts.length > 0;
+      const isCompact = rowsPerCol > 25 || options.length >= 7;
       const bubbleSize = isCompact ? "14.5px" : "17.5px";
       const bubbleFont = isCompact ? "8px" : "9.5px";
-      const rowPy = rowsPerCol > 35 ? "1px" : "2px";
+      const rowPy = rowsPerCol > 35 ? "1px" : "2.5px";
 
       const container = document.getElementById("omrBubbleContainer");
       container.style.gridTemplateColumns = `repeat(${numCols}, minmax(0, 1fr))`;
@@ -1845,25 +1830,22 @@
       for (let c = 0; c < numCols; c++) {
         const colWrapper = document.createElement("div");
         colWrapper.className = "border border-slate-300 rounded px-2 py-1";
+        let activePartInCol = null;
+
         for (let r = 0; r < rowsPerCol; r++) {
           const itemNum = c * rowsPerCol + r + 1;
           if (itemNum > count) break;
 
-          const startingPart = getPartStartingAtItem(itemNum, count);
-          const continuingPart = r === 0 && !startingPart ? getPartContainingItem(itemNum, count) : null;
-
-          if (startingPart) {
-            const banner = document.createElement("div");
-            banner.className = "bg-blue-950 text-white font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm my-0.5 flex justify-between items-center";
-            banner.style.fontSize = "8px";
-            banner.innerHTML = `<span>${startingPart.title}</span><span class="text-yellow-300 font-mono">(${startingPart.startItem}–${startingPart.endItem})</span>`;
-            colWrapper.appendChild(banner);
-          } else if (continuingPart) {
-            const contBanner = document.createElement("div");
-            contBanner.className = "bg-slate-200 text-blue-950 font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm mb-0.5";
-            contBanner.style.fontSize = "7.5px";
-            contBanner.textContent = `${continuingPart.title} (cont.)`;
-            colWrapper.appendChild(contBanner);
+          const part = getPartForItem(itemNum);
+          if (part && part.title !== activePartInCol) {
+            activePartInCol = part.title;
+            const partBanner = document.createElement("div");
+            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-1.5 py-0.5 my-0.5 rounded-sm text-[8.5px]";
+            const isContinuation = itemNum > part.startItem;
+            partBanner.textContent = isContinuation
+              ? `${part.title} (cont.)`
+              : `${part.title} (${part.startItem}–${part.endItem})`;
+            colWrapper.appendChild(partBanner);
           }
 
           const rowDiv = document.createElement("div");
@@ -1886,49 +1868,71 @@
         });
         video.srcObject = stream;
       } catch (err) {
-        showToast("Camera unavailable in sandbox — use 'Simulate Sample Sheet Scan' below.");
+        showToast("Camera unavailable in this preview frame. Use 'Simulate Sample Scan' to test grading & item analysis.");
       }
     }
 
-    function simulateSampleScan() {
-      const options = getActiveOptions();
+    function saveScannedLearnerRecord(finalRoll, detectedResponses) {
       const totalItems = answerKey.length;
-      const nextNum = Object.keys(readLocal("SCANS", {})[getExamId()] || {}).length + 1;
-      const roll = formatAndValidateRoll(document.getElementById("scanRollNumber").value) || String(nextNum).padStart(2, "0");
-      document.getElementById("scanRollNumber").value = roll;
-      lookupStudentByRoll();
-
-      const simulatedResponses = answerKey.map((keyOpt) => {
-        if (Math.random() < 0.78) return keyOpt;
-        const wrongOpts = options.filter((o) => o !== keyOpt);
-        return wrongOpts[Math.floor(Math.random() * wrongOpts.length)];
+      let score = 0;
+      detectedResponses.forEach((ans, idx) => {
+        if (ans === answerKey[idx]) score++;
       });
 
-      const canvas = document.getElementById("processedCanvas");
-      const ctx = canvas.getContext("2d");
-      canvas.width = 480;
-      canvas.height = 220;
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      ctx.fillStyle = "#facc15";
-      ctx.font = "bold 16px sans-serif";
-      ctx.fillText(`SIMULATED OMR THRESHOLD PASS — ROLL ${roll}`, 24, 42);
-      ctx.fillStyle = "#38bdf8";
-      ctx.font = "12px monospace";
-      ctx.fillText(`Detected ${totalItems} bubbles (${options.join("/")})`, 24, 72);
-      simulatedResponses.slice(0, 20).forEach((ans, idx) => {
-        ctx.fillStyle = ans === answerKey[idx] ? "#34d399" : "#f87171";
-        ctx.fillRect(24 + idx * 21, 105, 14, 14);
+      const examId = getExamId();
+      const sectionName = document.getElementById("activeSection").value.trim();
+      const matchedStu = sectionStudents.find((s) => s.rollNumber === finalRoll);
+      const studentName = document.getElementById("scanStudentName").value.trim() || (matchedStu ? matchedStu.studentName : `Learner ${finalRoll}`);
+
+      const record = {
+        timestamp: new Date().toLocaleString(),
+        section: sectionName,
+        rollNumber: finalRoll,
+        studentName: studentName,
+        score: score,
+        total: totalItems,
+        responses: detectedResponses,
+        synced: false
+      };
+
+      const allScans = readLocal("SCANS", {});
+      allScans[examId] = allScans[examId] || {};
+      allScans[examId][finalRoll] = record;
+      writeLocal("SCANS", allScans);
+
+      enqueueSyncTask({ type: "SAVE_SCAN", dedupeKey: `SCAN_${examId}_${finalRoll}`, examId, record });
+
+      const banner = document.getElementById("liveScoreBanner");
+      banner.classList.remove("hidden");
+      banner.textContent = `[Saved Locally] Roll ${finalRoll} (${studentName}): ${score} / ${totalItems} (${((score / totalItems) * 100).toFixed(1)}%)`;
+      renderResultsTable();
+      renderItemAnalysis();
+    }
+
+    function simulateDemoScan() {
+      const options = getActiveOptions();
+      const nextRollIdx = Object.keys(readLocal("SCANS", {})[getExamId()] || {}).length;
+      const targetStu = sectionStudents[nextRollIdx] || { rollNumber: String(nextRollIdx + 1).padStart(2, "0"), studentName: `Sample Learner ${nextRollIdx + 1}` };
+
+      document.getElementById("scanRollNumber").value = targetStu.rollNumber;
+      document.getElementById("scanStudentName").value = targetStu.studentName;
+
+      const simulatedResponses = answerKey.map((correctAns, idx) => {
+        if ((idx + nextRollIdx) % 4 === 0) {
+          return options.find((o) => o !== correctAns) || options[0];
+        }
+        return correctAns;
       });
 
-      saveGradedScanResult(roll, simulatedResponses);
+      saveScannedLearnerRecord(targetStu.rollNumber, simulatedResponses);
+      showToast(`Simulated scan saved for ${targetStu.studentName} (${targetStu.rollNumber}).`);
     }
 
     function captureAndGrade() {
-      if (!cvReady) return showToast("OpenCV is still loading—or click 'Simulate Sample Sheet Scan'.");
+      if (typeof cv === "undefined") {
+        return showToast("OpenCV is still loading or blocked offline. Use 'Simulate Sample Scan' to test.");
+      }
       const video = document.getElementById("cameraFeed");
-      if (!video.srcObject) return simulateSampleScan();
-
       const canvas = document.getElementById("processedCanvas");
       const ctx = canvas.getContext("2d");
 
@@ -2011,49 +2015,12 @@
       cv.imshow("processedCanvas", thresh);
       src.delete(); gray.delete(); thresh.delete();
 
-      saveGradedScanResult(finalRoll, detectedResponses);
+      saveScannedLearnerRecord(finalRoll, detectedResponses);
     }
 
-    function saveGradedScanResult(finalRoll, detectedResponses) {
-      const totalItems = answerKey.length;
-      let score = 0;
-      detectedResponses.forEach((ans, idx) => {
-        if (ans === answerKey[idx]) score++;
-      });
-
-      const examId = getExamId();
-      const sectionName = document.getElementById("activeSection").value.trim();
-      const matchedStu = sectionStudents.find((s) => s.rollNumber === finalRoll);
-      const studentName = document.getElementById("scanStudentName").value.trim() || (matchedStu ? matchedStu.studentName : `Learner ${finalRoll}`);
-
-      const record = {
-        timestamp: new Date().toLocaleString(),
-        section: sectionName,
-        rollNumber: finalRoll,
-        studentName: studentName,
-        score: score,
-        total: totalItems,
-        responses: detectedResponses,
-        synced: false
-      };
-
-      const allScans = readLocal("SCANS", {});
-      allScans[examId] = allScans[examId] || {};
-      allScans[examId][finalRoll] = record;
-      writeLocal("SCANS", allScans);
-
-      enqueueSyncTask({ type: "SAVE_SCAN", dedupeKey: `SCAN_${examId}_${finalRoll}`, examId, record });
-      renderResultsTable();
-      renderItemAnalysis();
-
-      const banner = document.getElementById("liveScoreBanner");
-      banner.classList.remove("hidden");
-      banner.textContent = `[Saved Locally] Roll ${finalRoll} (${studentName}): ${score} / ${totalItems} (${((score / totalItems) * 100).toFixed(1)}%)`;
-    }
-
+    // --- Tab 6: Results Table ---
     function renderResultsTable() {
       const examId = getExamId();
-      const activeSectionName = document.getElementById("activeSection").value.trim();
       const allScans = readLocal("SCANS", {});
       const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
 
@@ -2062,9 +2029,7 @@
       let totalPct = 0;
 
       if (!records.length) {
-        tbody.innerHTML = `<tr><td colspan="7" class="p-6 text-center text-xs text-slate-400">No scanned or simulated scores recorded yet for this Section + Exam.</td></tr>`;
-        document.getElementById("mpsSummary").textContent = "Mean Percentage Score (MPS): 0.00% (0 learners graded)";
-        return;
+        tbody.innerHTML = `<tr><td colspan="7" class="p-4 text-center text-xs text-slate-400">No scanned learners yet for this section and exam.</td></tr>`;
       }
 
       records.forEach((r) => {
@@ -2073,8 +2038,8 @@
         tbody.innerHTML += `
           <tr>
             <td class="p-3 text-xs">${r.synced ? '<span class="text-emerald-600 font-bold">✓ Cloud</span>' : '<span class="text-amber-600 font-bold">⏳ Local</span>'}</td>
-            <td class="p-3 text-xs font-semibold text-blue-800">${r.section || activeSectionName}</td>
             <td class="p-3 font-mono font-bold text-blue-900">${r.rollNumber}</td>
+            <td class="p-3 text-xs font-semibold text-slate-600">${r.section}</td>
             <td class="p-3 font-semibold">${r.studentName}</td>
             <td class="p-3 font-bold text-blue-900">${r.score} / ${r.total}</td>
             <td class="p-3 font-semibold">${pct.toFixed(1)}%</td>
@@ -2083,259 +2048,197 @@
         `;
       });
 
-      const mps = (totalPct / records.length).toFixed(2);
+      const mps = records.length ? (totalPct / records.length).toFixed(2) : "0.00";
       document.getElementById("mpsSummary").textContent = `Mean Percentage Score (MPS): ${mps}% (${records.length} learners graded)`;
     }
 
-    // =========================================================================
-    // 5. ITEM ANALYSIS COMPUTATION, REVIEW & EXCEL (.XLSX) EXPORTS
-    // =========================================================================
-    function computeItemAnalysisData() {
+    // --- Tab 7: Item Analysis Computation, Review & Excel (.xlsx) Exports ---
+    function computeItemAnalysisRows() {
       const examId = getExamId();
       const allScans = readLocal("SCANS", {});
-      const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
-      const totalLearners = records.length;
-      const totalItems = answerKey.length;
+      const records = Object.values(allScans[examId] || {});
       const options = getActiveOptions();
+      const totalLearners = records.length;
 
-      const items = [];
-      for (let i = 0; i < totalItems; i++) {
-        const correctOpt = answerKey[i];
+      const rows = answerKey.map((correctKey, idx) => {
+        const itemNum = idx + 1;
+        const part = getPartForItem(itemNum);
         let correctCount = 0;
         let wrongCount = 0;
         let blankCount = 0;
         const dist = {};
-        options.forEach((opt) => (dist[opt] = 0));
+        options.forEach((o) => (dist[o] = 0));
 
         records.forEach((rec) => {
-          const ans = (rec.responses && rec.responses[i]) ? String(rec.responses[i]).trim().toUpperCase() : "";
+          const ans = (rec.responses && rec.responses[idx]) ? String(rec.responses[idx]).trim() : "";
           if (!ans) {
             blankCount++;
             wrongCount++;
           } else {
             if (dist[ans] !== undefined) dist[ans]++;
-            else dist[ans] = 1;
-
-            if (ans === correctOpt) correctCount++;
-            else wrongCount++;
+            if (ans === correctKey) {
+              correctCount++;
+            } else {
+              wrongCount++;
+            }
           }
         });
 
-        const masteryPct = totalLearners > 0 ? (correctCount / totalLearners) * 100 : 0;
+        const pctCorrect = totalLearners > 0 ? (correctCount / totalLearners) * 100 : 0;
         let remark = "No Data";
-        let badgeClass = "bg-slate-100 text-slate-600";
-
         if (totalLearners > 0) {
-          if (masteryPct >= 75) {
-            remark = "Mastered";
-            badgeClass = "bg-emerald-100 text-emerald-800";
-          } else if (masteryPct >= 50) {
-            remark = "Nearing Mastery";
-            badgeClass = "bg-amber-100 text-amber-800";
-          } else {
-            remark = "Needs Remediation";
-            badgeClass = "bg-red-100 text-red-800";
-          }
+          if (pctCorrect >= 75) remark = "Mastered";
+          else if (pctCorrect >= 50) remark = "Nearing Mastery";
+          else remark = "Needs Remediation";
         }
 
-        items.push({
-          itemNumber: i + 1,
-          partTitle: (getPartContainingItem(i + 1, totalItems) || {}).title || "General",
-          correctKey: correctOpt,
+        const distSummary = options.map((o) => `${o}:${dist[o]}`).join(" | ");
+
+        return {
+          itemNumber: itemNum,
+          examPart: part ? part.title : "General",
+          answerKey: correctKey,
           correctCount,
           wrongCount,
           blankCount,
-          masteryPct,
-          distribution: dist,
-          remark,
-          badgeClass
-        });
-      }
+          totalLearners,
+          pctCorrect,
+          distSummary,
+          remark
+        };
+      });
 
-      return { records, totalLearners, totalItems, options, items };
+      return { records, rows };
     }
 
     function renderItemAnalysis() {
-      const { records, totalLearners, items } = computeItemAnalysisData();
-      const filterMode = document.getElementById("analysisFilterSelect").value;
+      const { records, rows } = computeItemAnalysisRows();
       const tbody = document.getElementById("itemAnalysisTableBody");
       tbody.innerHTML = "";
 
-      document.getElementById("iaTotalLearners").textContent = totalLearners;
+      let mastered = 0;
+      let nearing = 0;
+      let remediation = 0;
 
-      if (totalLearners === 0) {
-        document.getElementById("iaMeanPct").textContent = "0.00%";
-        document.getElementById("iaEasiestItem").textContent = "—";
-        document.getElementById("iaHardestItem").textContent = "—";
-        tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-xs text-slate-400">No graded learner responses yet for this Section + Exam. Scan or simulate sheets in Tab 5 first.</td></tr>`;
-        return;
-      }
+      rows.forEach((r) => {
+        if (r.remark === "Mastered") mastered++;
+        else if (r.remark === "Nearing Mastery") nearing++;
+        else if (r.remark === "Needs Remediation") remediation++;
 
-      const avgPct = records.reduce((acc, r) => acc + (r.score / r.total) * 100, 0) / totalLearners;
-      document.getElementById("iaMeanPct").textContent = `${avgPct.toFixed(2)}%`;
-
-      const sortedByMastery = [...items].sort((a, b) => b.masteryPct - a.masteryPct);
-      const easiest = sortedByMastery[0];
-      const hardest = sortedByMastery[sortedByMastery.length - 1];
-      document.getElementById("iaEasiestItem").textContent = `Item #${easiest.itemNumber} (${easiest.masteryPct.toFixed(0)}% Correct)`;
-      document.getElementById("iaHardestItem").textContent = `Item #${hardest.itemNumber} (${hardest.masteryPct.toFixed(0)}% Correct)`;
-
-      const filteredItems = items.filter((it) => {
-        if (filterMode === "NEEDS_REMEDIATION") return it.masteryPct < 50;
-        if (filterMode === "MASTERED") return it.masteryPct >= 75;
-        return true;
-      });
-
-      if (!filteredItems.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="p-6 text-center text-xs text-slate-400">No items match the selected mastery filter.</td></tr>`;
-        return;
-      }
-
-      filteredItems.forEach((it) => {
-        const distHtml = Object.entries(it.distribution)
-          .map(([opt, cnt]) => {
-            const isKey = opt === it.correctKey;
-            return `<span class="inline-block px-1.5 py-0.5 mr-1 mb-0.5 rounded text-[11px] font-mono ${isKey ? "bg-emerald-100 text-emerald-900 font-bold border border-emerald-400" : "bg-slate-100 text-slate-700"}">${opt}:${cnt}</span>`;
-          })
-          .join("");
+        const badgeClass =
+          r.remark === "Mastered"
+            ? "bg-emerald-100 text-emerald-800"
+            : r.remark === "Nearing Mastery"
+            ? "bg-amber-100 text-amber-800"
+            : r.remark === "Needs Remediation"
+            ? "bg-red-100 text-red-800"
+            : "bg-slate-100 text-slate-600";
 
         tbody.innerHTML += `
-          <tr class="hover:bg-slate-50">
-            <td class="p-3 text-center">
-              <div class="font-bold text-blue-950">${it.itemNumber}</div>
-              ${it.partTitle !== "General" ? `<div class="text-[9.5px] font-semibold text-blue-700 truncate max-w-[110px] mx-auto" title="${it.partTitle}">${it.partTitle}</div>` : ""}
-            </td>
-            <td class="p-3 text-center font-mono font-black text-blue-900">${it.correctKey}</td>
-            <td class="p-3 text-center font-bold text-emerald-700 bg-emerald-50/40">${it.correctCount}</td>
-            <td class="p-3 text-center font-bold text-red-700 bg-red-50/40">${it.wrongCount}</td>
-            <td class="p-3 text-center text-xs text-slate-500">${it.blankCount}</td>
-            <td class="p-3 text-center font-bold text-slate-800">${it.masteryPct.toFixed(1)}%</td>
-            <td class="p-3">${distHtml}</td>
-            <td class="p-3">
-              <span class="px-2.5 py-1 rounded-full text-[11px] font-bold ${it.badgeClass}">${it.remark}</span>
-            </td>
+          <tr>
+            <td class="p-3 font-bold text-blue-950">${r.itemNumber}</td>
+            <td class="p-3 text-xs font-semibold text-slate-600">${r.examPart}</td>
+            <td class="p-3 font-mono font-bold text-blue-900">${r.answerKey}</td>
+            <td class="p-3 text-center font-bold text-emerald-700 bg-emerald-50/40">${r.correctCount}</td>
+            <td class="p-3 text-center font-bold text-red-700 bg-red-50/40">${r.wrongCount}</td>
+            <td class="p-3 text-center text-xs text-slate-500">${r.blankCount}</td>
+            <td class="p-3 text-center font-bold">${r.pctCorrect.toFixed(1)}%</td>
+            <td class="p-3 font-mono text-xs text-slate-600">${r.distSummary}</td>
+            <td class="p-3"><span class="text-[11px] font-bold px-2 py-0.5 rounded ${badgeClass}">${r.remark}</span></td>
           </tr>
         `;
       });
+
+      document.getElementById("iaTotalLearners").textContent = records.length;
+      document.getElementById("iaMasteredCount").textContent = mastered;
+      document.getElementById("iaNearingCount").textContent = nearing;
+      document.getElementById("iaRemediationCount").textContent = remediation;
     }
 
-    // Export 1: Item Analysis to Excel (.xlsx)
     function exportItemAnalysisToExcel() {
-      if (typeof XLSX === "undefined") return showToast("Excel library still loading. Please try again in a moment.");
-      const { totalLearners, options, items } = computeItemAnalysisData();
-      if (!totalLearners) return showToast("No graded learner scores available to analyze.");
+      if (typeof XLSX === "undefined") {
+        return showToast("Excel export library is still loading. Please try again in a moment.");
+      }
+      const { records, rows } = computeItemAnalysisRows();
+      if (!records.length) {
+        return showToast("No graded learners yet. Scan or simulate at least one sheet first.");
+      }
 
       const section = document.getElementById("activeSection").value.trim();
-      const examTitle = document.getElementById("examTitle").value.trim();
-      const examDate = document.getElementById("examDate").value;
+      const title = document.getElementById("examTitle").value.trim();
 
-      const analysisRows = [
-        ["MARKBOOK — ITEM ANALYSIS REPORT"],
-        ["Section:", section, "Exam Title:", examTitle, "Date:", examDate, "Total Learners:", totalLearners],
-        [],
-        [
-          "Item #",
-          "Exam Part / Section",
-          "Answer Key",
-          "Correct Answer (Learners)",
-          "Wrong Answer (Learners)",
-          "Blank / Unanswered",
-          "Mastery / Difficulty (%)",
-          ...options.map((opt) => `Choice ${opt}`),
-          "DepEd Mastery Remarks"
-        ]
-      ];
-
-      items.forEach((it) => {
-        analysisRows.push([
-          it.itemNumber,
-          it.partTitle,
-          it.correctKey,
-          it.correctCount,
-          it.wrongCount,
-          it.blankCount,
-          Number(it.masteryPct.toFixed(2)),
-          ...options.map((opt) => it.distribution[opt] || 0),
-          it.remark
-        ]);
-      });
+      const sheetData = rows.map((r) => ({
+        "Item #": r.itemNumber,
+        "Exam Part / Section": r.examPart,
+        "Answer Key": r.answerKey,
+        "Correct Answer (No. of Learners)": r.correctCount,
+        "Wrong Answer (No. of Learners)": r.wrongCount,
+        "Blank / Unanswered": r.blankCount,
+        "Total Learners": r.totalLearners,
+        "Percentage Correct (%)": Number(r.pctCorrect.toFixed(2)),
+        "Choice Distribution": r.distSummary,
+        "Mastery Remark": r.remark
+      }));
 
       const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet(analysisRows);
-      ws["!cols"] = [
-        { wch: 8 }, { wch: 28 }, { wch: 12 }, { wch: 24 }, { wch: 24 }, { wch: 18 }, { wch: 22 },
-        ...options.map(() => ({ wch: 10 })),
-        { wch: 22 }
-      ];
+      const ws = XLSX.utils.json_to_sheet(sheetData);
       XLSX.utils.book_append_sheet(wb, ws, "Item Analysis");
 
-      const safeFile = `${section}_${examTitle}_Item_Analysis`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      XLSX.writeFile(wb, `${safeFile}.xlsx`);
-      showToast(`Exported ${safeFile}.xlsx!`);
+      const safeFile = `${section}_${title}_Item_Analysis.xlsx`.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      XLSX.writeFile(wb, safeFile);
+      showToast(`Exported Item Analysis to ${safeFile}`);
     }
 
-    // Export 2: Student Scores, Percentage, Section & Individual Question Answers (Q1..Qn) in Separate Columns
-    function exportStudentScoresToExcel() {
-      if (typeof XLSX === "undefined") return showToast("Excel library still loading. Please try again in a moment.");
+    function exportScoresToExcel() {
+      if (typeof XLSX === "undefined") {
+        return showToast("Excel export library is still loading. Please try again in a moment.");
+      }
       const examId = getExamId();
       const allScans = readLocal("SCANS", {});
       const records = Object.values(allScans[examId] || {}).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
-      if (!records.length) return showToast("No student scores found for this Section + Exam yet.");
+
+      if (!records.length) {
+        return showToast("No scanned student scores found for this Section + Exam yet.");
+      }
 
       const section = document.getElementById("activeSection").value.trim();
-      const examTitle = document.getElementById("examTitle").value.trim();
-      const examDate = document.getElementById("examDate").value;
-      const totalItems = answerKey.length;
+      const title = document.getElementById("examTitle").value.trim();
 
-      const questionHeaders = Array.from({ length: totalItems }, (_, i) => `Q${i + 1}`);
-      const answerKeyRow = [
-        "ANSWER KEY",
-        section,
-        "",
-        totalItems,
-        "100.00%",
-        ...answerKey
-      ];
+      // Build Answer Key top reference row + each learner's answers in separate Q1..Qn columns
+      const keyReferenceRow = {
+        "Roll No.": "KEY",
+        "Section": section,
+        "Student Name": "OFFICIAL ANSWER KEY",
+        "Score": answerKey.length,
+        "Total Items": answerKey.length,
+        "Percentage (%)": 100
+      };
+      answerKey.forEach((ans, idx) => {
+        keyReferenceRow[`Q${idx + 1}`] = ans;
+      });
 
-      const sheetRows = [
-        ["MARKBOOK — STUDENT SCORES & ITEM RESPONSES"],
-        ["Section:", section, "Exam Title:", examTitle, "Date:", examDate],
-        [],
-        [
-          "Roll No.",
-          "Section",
-          "Student Name",
-          "Score",
-          "Percentage",
-          ...questionHeaders
-        ],
-        answerKeyRow
-      ];
-
-      records.forEach((r) => {
-        const pct = ((r.score / r.total) * 100).toFixed(2) + "%";
-        const qCols = Array.from({ length: totalItems }, (_, i) => (r.responses && r.responses[i]) ? r.responses[i] : "-");
-        sheetRows.push([
-          r.rollNumber,
-          r.section || section,
-          r.studentName,
-          r.score,
-          pct,
-          ...qCols
-        ]);
+      const learnerRows = records.map((r) => {
+        const rowObj = {
+          "Roll No.": r.rollNumber,
+          "Section": r.section || section,
+          "Student Name": r.studentName,
+          "Score": r.score,
+          "Total Items": r.total,
+          "Percentage (%)": Number(((r.score / r.total) * 100).toFixed(2))
+        };
+        answerKey.forEach((_, idx) => {
+          rowObj[`Q${idx + 1}`] = (r.responses && r.responses[idx]) ? r.responses[idx] : "-";
+        });
+        return rowObj;
       });
 
       const wb = XLSX.utils.book_new();
-      const ws = XLSX.utils.aoa_to_sheet(sheetRows);
-      ws["!cols"] = [
-        { wch: 12 }, { wch: 20 }, { wch: 28 }, { wch: 10 }, { wch: 14 },
-        ...questionHeaders.map(() => ({ wch: 5 }))
-      ];
-      XLSX.utils.book_append_sheet(wb, ws, "Student Scores");
+      const ws = XLSX.utils.json_to_sheet([keyReferenceRow, ...learnerRows]);
+      XLSX.utils.book_append_sheet(wb, ws, "Scores & Answers");
 
-      const safeFile = `${section}_${examTitle}_Scores_And_Answers`.replace(/[^a-zA-Z0-9_-]+/g, "_");
-      XLSX.writeFile(wb, `${safeFile}.xlsx`);
-      showToast(`Exported ${safeFile}.xlsx!`);
+      const safeFile = `${section}_${title}_Scores_and_Answers.xlsx`.replace(/[^a-zA-Z0-9._-]+/g, "_");
+      XLSX.writeFile(wb, safeFile);
+      showToast(`Exported Student Scores & Q1–Q${answerKey.length} Answers to ${safeFile}`);
     }
 
     async function exportToGoogleSheets() {
@@ -2350,38 +2253,36 @@
         section: document.getElementById("activeSection").value.trim(),
         examTitle: document.getElementById("examTitle").value.trim(),
         testType: document.getElementById("testType").value === "TF" ? "True or False" : `MCQ (${choiceCount} Choices)`,
+        examParts: examParts,
         answerKey: answerKey,
-        examParts: getNormalizedExamParts(answerKey.length),
         scans: records
       };
 
-      if (!isAppOnline()) {
+      if (!navigator.onLine) {
         enqueueSyncTask({ type: "EXPORT_SHEET_EXAM", dedupeKey: `EXPORT_${examId}`, payload });
-        return showToast("Device is offline. Google Sheet export queued for automatic upload once online.");
+        return showToast("Device is offline. Google Sheet export queued for automatic upload.");
       }
 
       const btn = document.getElementById("exportBtn");
-      btn.textContent = "Syncing...";
+      btn.textContent = "Exporting...";
       try {
         const res = await fetch(GAS_WEB_APP_URL, {
           method: "POST",
           body: JSON.stringify(payload)
         });
         const json = await res.json();
-        btn.textContent = "Sync to Google Sheet";
+        btn.textContent = "Export to Google Sheet";
         if (json.status === "success") window.open(json.sheetUrl, "_blank");
-        else showToast("Export notice: " + json.message);
+        else showToast("Export error: " + json.message);
       } catch (err) {
-        btn.textContent = "Sync to Google Sheet";
+        btn.textContent = "Export to Google Sheet";
         enqueueSyncTask({ type: "EXPORT_SHEET_EXAM", dedupeKey: `EXPORT_${examId}`, payload });
         showToast("Connection interrupted. Export queued for automatic sync.");
       }
     }
 
-    // Initialize default sections, exam parts, and answer key grid on load
-    ensureDefaultSectionsExist();
-    refreshAllSectionDropdowns("Grade 8 - Rizal");
-    renderExamPartsUI();
+    // Initial Grid Render
+    renderExamPartsEditor();
     buildKeyGrid();
   </script>
 </body>
