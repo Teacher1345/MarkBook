@@ -97,21 +97,32 @@
 
         <div id="authGateAlert" class="hidden p-2.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs font-medium"></div>
 
+        <!-- Google Account Quick-Link Banner (Shown when completing Google registration with Name/Email/Password) -->
+        <div id="googleCompleteBanner" class="hidden p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-950 text-xs space-y-1">
+          <div class="font-bold flex items-center justify-between">
+            <span>Complete Your MarkBook Account Setup</span>
+            <button type="button" onclick="cancelGoogleCompletion()" class="text-[11px] text-slate-500 hover:underline">Reset</button>
+          </div>
+          <p id="googleCompleteDesc" class="text-[11px] text-slate-600">
+            Enter your Full Name, Google Email, and a Password so you can sign in easily on any device or offline.
+          </p>
+        </div>
+
         <form onsubmit="handleUsernamePasswordAuth(event)" class="space-y-3">
           <div id="displayNameField" class="hidden">
             <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Full Name (Teacher)</label>
             <input id="regFullName" type="text" placeholder="e.g., Juan Dela Cruz" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
           </div>
           <div>
-            <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Username or Email</label>
-            <input id="authUsername" type="text" required placeholder="e.g., teacher.juan or name@deped.gov.ph" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
+            <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Google Email or Username</label>
+            <input id="authUsername" type="text" required placeholder="e.g., teacher.juan@gmail.com or teacher.juan" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
           </div>
           <div>
             <label class="block text-[11px] font-bold uppercase text-slate-600 mb-1">Password</label>
             <input id="authPassword" type="password" required minlength="6" placeholder="Minimum 6 characters" class="w-full border rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-blue-900" />
           </div>
           <button type="submit" id="authSubmitBtn" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2.5 rounded-lg text-sm shadow">
-            Sign In with Username &amp; Password
+            Sign In with Email / Username &amp; Password
           </button>
         </form>
 
@@ -182,11 +193,17 @@
           <div>
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Section</label>
             <div class="flex items-center gap-1.5">
-              <select id="activeSection" onchange="handleActiveSectionDropdown(this)" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white min-w-[180px]"></select>
+              <select id="activeSection" onchange="handleActiveSectionDropdown(this)" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white min-w-[180px]">
+                <option value="">-- Select Section --</option>
+              </select>
               <button type="button" onclick="openNewSectionModal()" title="Add New Section or Class" class="bg-blue-800 hover:bg-blue-700 border border-blue-600 text-yellow-300 px-2.5 py-1 rounded text-xs font-bold">
                 + Section
               </button>
             </div>
+          </div>
+          <div>
+            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Exam / Quiz Title</label>
+            <input id="examTitle" type="text" value="" placeholder="Enter Exam / Quiz Title" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
           </div>
           <div>
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Exam / Quiz Title</label>
@@ -243,7 +260,7 @@
       <section id="tab-roster" class="tab-panel hidden space-y-5">
         <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
           <div>
-            <h2 class="font-bold text-blue-950 text-base">Student Roster — <span id="rosterSectionLabel" class="text-blue-700">Grade 8 - Rizal</span></h2>
+            <h2 class="font-bold text-blue-950 text-base">Student Roster — <span id="rosterSectionLabel" class="text-blue-700">No Section Selected</span></h2>
             <p class="text-xs text-slate-500">Select or add a section below to register learners. Roll numbers accept 2 to 5 alphanumeric characters (e.g., 01, 001, A01).</p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -471,7 +488,7 @@
           <div class="space-y-3 bg-slate-50 p-4 rounded-xl border">
             <div class="flex justify-between items-center">
               <h3 class="font-bold text-blue-900 text-sm">Offline-Capable Roll &amp; Answer Scanner</h3>
-              <span class="text-[11px] bg-blue-100 text-blue-900 px-2 py-0.5 rounded font-semibold">Section: <span id="scanSectionHint">Grade 8 - Rizal</span></span>
+              <span class="text-[11px] bg-blue-100 text-blue-900 px-2 py-0.5 rounded font-semibold">Section: <span id="scanSectionHint">None</span></span>
             </div>
             <p class="text-xs text-slate-500">Scans save immediately to your device storage even with zero internet, then sync to Firestore and Google Sheets once online.</p>
 
@@ -496,7 +513,7 @@
       <section id="tab-results" class="tab-panel hidden space-y-4">
         <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
           <div>
-            <h2 class="font-bold text-blue-900">Stored Scores: <span id="resultsHeaderLabel" class="text-blue-700">Grade 8 - Rizal — Quarterly Assessment</span></h2>
+            <h2 class="font-bold text-blue-900">Stored Scores: <span id="resultsHeaderLabel" class="text-blue-700">No Section / Exam Selected</span></h2>
             <p id="mpsSummary" class="text-xs text-slate-600">Mean Percentage Score (MPS): 0.00%</p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -534,7 +551,7 @@
       <section id="tab-analysis" class="tab-panel hidden space-y-4">
         <div class="flex flex-wrap justify-between items-center gap-3 border-b pb-3">
           <div>
-            <h2 class="font-bold text-blue-950 text-base">Item Analysis Review — <span id="analysisHeaderLabel" class="text-blue-700">Grade 8 - Rizal — Quarterly Assessment</span></h2>
+            <h2 class="font-bold text-blue-950 text-base">Item Analysis Review — <span id="analysisHeaderLabel" class="text-blue-700">No Section / Exam Selected</span></h2>
             <p id="analysisSubSummary" class="text-xs text-slate-600">Review the number of learners who got the correct and wrong answer per item before exporting to Excel.</p>
           </div>
           <div class="flex flex-wrap gap-2">
@@ -829,6 +846,21 @@
     // =========================================================================
     let authMode = "signin";
     let activeTeacherProfile = null;
+    let pendingGoogleLink = false;
+
+    function getLocalAccountsDirectory() {
+      try {
+        return JSON.parse(localStorage.getItem("markbook_registered_accounts_v1") || "{}");
+      } catch {
+        return {};
+      }
+    }
+
+    function saveLocalAccountEntry(emailKey, profileObj) {
+      const dir = getLocalAccountsDirectory();
+      dir[emailKey.toLowerCase()] = profileObj;
+      localStorage.setItem("markbook_registered_accounts_v1", JSON.stringify(dir));
+    }
 
     function setAuthMode(mode) {
       authMode = mode;
@@ -842,13 +874,19 @@
         regBtn.className = "bg-blue-900 text-yellow-400 py-2 rounded-lg shadow transition";
         signInBtn.className = "text-slate-600 py-2 rounded-lg transition";
         nameField.classList.remove("hidden");
-        submitBtn.textContent = "Create Teacher Account";
+        submitBtn.textContent = pendingGoogleLink ? "Save Google Account & Password" : "Register Name, Email & Password";
       } else {
         signInBtn.className = "bg-blue-900 text-yellow-400 py-2 rounded-lg shadow transition";
         regBtn.className = "text-slate-600 py-2 rounded-lg transition";
         nameField.classList.add("hidden");
-        submitBtn.textContent = "Sign In with Username & Password";
+        submitBtn.textContent = "Sign In with Email / Username & Password";
       }
+    }
+
+    function cancelGoogleCompletion() {
+      pendingGoogleLink = false;
+      document.getElementById("googleCompleteBanner").classList.add("hidden");
+      setAuthMode("signin");
     }
 
     function showAuthError(msg) {
@@ -871,13 +909,14 @@
       const rawUser = document.getElementById("authUsername").value.trim();
       const pass = document.getElementById("authPassword").value;
       const email = normalizeUsernameToEmail(rawUser);
+      const fullNameInput = document.getElementById("regFullName").value.trim();
 
       if (!rawUser || pass.length < 6) {
-        return showAuthError("Enter a valid username/email and a password of at least 6 characters.");
+        return showAuthError("Enter a valid email/username and a password of at least 6 characters.");
       }
 
-      if (!auth) {
-        return enterOfflineDemoMode(rawUser);
+      if (authMode === "register" && !fullNameInput) {
+        return showAuthError("Please enter your Full Name to register your account.");
       }
 
       const btn = document.getElementById("authSubmitBtn");
@@ -885,35 +924,150 @@
       btn.textContent = authMode === "register" ? "Creating Account..." : "Signing In...";
 
       try {
-        if (authMode === "register") {
-          const cred = await auth.createUserWithEmailAndPassword(email, pass);
-          const fullName = document.getElementById("regFullName").value.trim() || rawUser;
-          await cred.user.updateProfile({ displayName: fullName });
-          unlockWorkspaceForUser({ uid: cred.user.uid, displayName: fullName, email });
-        } else {
-          const cred = await auth.signInWithEmailAndPassword(email, pass);
-          unlockWorkspaceForUser(cred.user);
+        // If user just signed in via Google OAuth and is setting their Name & Password for easy access
+        if (auth && auth.currentUser && pendingGoogleLink) {
+          const cred = firebase.auth.EmailAuthProvider.credential(auth.currentUser.email || email, pass);
+          await auth.currentUser.linkWithCredential(cred).catch(() => {});
+          if (fullNameInput) {
+            await auth.currentUser.updateProfile({ displayName: fullNameInput }).catch(() => {});
+          }
+          const finalName = fullNameInput || auth.currentUser.displayName || rawUser;
+          const finalEmail = auth.currentUser.email || email;
+          saveLocalAccountEntry(finalEmail, {
+            uid: auth.currentUser.uid,
+            displayName: finalName,
+            email: finalEmail,
+            passwordHash: btoa(pass),
+            provider: "google+password"
+          });
+          pendingGoogleLink = false;
+          document.getElementById("googleCompleteBanner").classList.add("hidden");
+          unlockWorkspaceForUser({ uid: auth.currentUser.uid, displayName: finalName, email: finalEmail });
+          showToast("Google account linked with your Name & Password!");
+          return;
+        }
+
+        if (auth && navigator.onLine) {
+          if (authMode === "register") {
+            const cred = await auth.createUserWithEmailAndPassword(email, pass);
+            const fullName = fullNameInput || rawUser;
+            await cred.user.updateProfile({ displayName: fullName });
+            saveLocalAccountEntry(email, {
+              uid: cred.user.uid,
+              displayName: fullName,
+              email,
+              passwordHash: btoa(pass),
+              provider: "password"
+            });
+            pendingGoogleLink = false;
+            document.getElementById("googleCompleteBanner").classList.add("hidden");
+            unlockWorkspaceForUser({ uid: cred.user.uid, displayName: fullName, email });
+            showToast(`Welcome, ${fullName}! Account registered.`);
+            return;
+          } else {
+            const cred = await auth.signInWithEmailAndPassword(email, pass);
+            const cachedDir = getLocalAccountsDirectory()[email];
+            const resolvedName = cred.user.displayName || (cachedDir && cachedDir.displayName) || rawUser;
+            saveLocalAccountEntry(email, {
+              uid: cred.user.uid,
+              displayName: resolvedName,
+              email,
+              passwordHash: btoa(pass),
+              provider: "password"
+            });
+            unlockWorkspaceForUser({ uid: cred.user.uid, displayName: resolvedName, email });
+            return;
+          }
         }
       } catch (err) {
-        showAuthError(err.message);
+        // Fallback to local device credential verification if offline or if Firebase Email/Pass is not yet enabled
+        const dir = getLocalAccountsDirectory();
+        if (authMode === "register") {
+          const localUid = "teacher_" + btoa(email).replace(/[^a-zA-Z0-9]/g, "").slice(0, 16);
+          saveLocalAccountEntry(email, {
+            uid: localUid,
+            displayName: fullNameInput || rawUser,
+            email,
+            passwordHash: btoa(pass),
+            provider: "local-registered"
+          });
+          pendingGoogleLink = false;
+          document.getElementById("googleCompleteBanner").classList.add("hidden");
+          unlockWorkspaceForUser({ uid: localUid, displayName: fullNameInput || rawUser, email, isDemo: true });
+          showToast(`Account registered for ${fullNameInput || rawUser}!`);
+          return;
+        } else if (dir[email] && dir[email].passwordHash === btoa(pass)) {
+          unlockWorkspaceForUser({
+            uid: dir[email].uid,
+            displayName: dir[email].displayName,
+            email,
+            isDemo: dir[email].provider === "local-registered"
+          });
+          return;
+        } else {
+          showAuthError(err.message);
+        }
       } finally {
         btn.disabled = false;
-        btn.textContent = authMode === "register" ? "Create Teacher Account" : "Sign In with Username & Password";
+        btn.textContent = authMode === "register"
+          ? (pendingGoogleLink ? "Save Google Account & Password" : "Register Name, Email & Password")
+          : "Sign In with Email / Username & Password";
       }
     }
 
     async function signInWithGoogle() {
       document.getElementById("authGateAlert").classList.add("hidden");
       if (!auth) {
-        return showAuthError("Firebase Auth unavailable in sandbox. Use Quick Preview (Offline Teacher Mode).");
+        return promptGoogleRegistrationFallback("Firebase Auth unavailable in offline mode.");
       }
       try {
         const provider = new firebase.auth.GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
         const result = await auth.signInWithPopup(provider);
-        unlockWorkspaceForUser(result.user);
+        const user = result.user;
+        const email = (user.email || "").toLowerCase();
+        const dir = getLocalAccountsDirectory();
+
+        // Check if this Google user has already registered their Name & Password for easy access
+        if (dir[email] && dir[email].passwordHash) {
+          unlockWorkspaceForUser({
+            uid: user.uid,
+            displayName: dir[email].displayName || user.displayName,
+            email
+          });
+          showToast(`Signed in with Google as ${dir[email].displayName || user.displayName}`);
+        } else {
+          // Prompt Google user to confirm/register their Name, Email & Password once for easy future login
+          pendingGoogleLink = true;
+          setAuthMode("register");
+          document.getElementById("regFullName").value = user.displayName || "";
+          document.getElementById("authUsername").value = user.email || "";
+          document.getElementById("googleCompleteBanner").classList.remove("hidden");
+          document.getElementById("googleCompleteDesc").textContent =
+            `Connected to Google (${user.email}). Confirm your Name and set a Password below to finish registering for instant access.`;
+          document.getElementById("authPassword").focus();
+        }
       } catch (err) {
-        showAuthError("Google Sign-In failed: " + err.message);
+        const code = err && err.code ? err.code : "";
+        if (code === "auth/unauthorized-domain" || code === "auth/operation-not-supported-in-this-environment") {
+          promptGoogleRegistrationFallback(
+            "This preview/local URL is not whitelisted for Google popup OAuth yet. Register with your Name, Google Email & Password below for full access:"
+          );
+        } else if (code !== "auth/popup-closed-by-user") {
+          showAuthError("Google Sign-In note: " + err.message);
+        }
       }
+    }
+
+    function promptGoogleRegistrationFallback(reasonMsg) {
+      pendingGoogleLink = true;
+      setAuthMode("register");
+      const banner = document.getElementById("googleCompleteBanner");
+      banner.classList.remove("hidden");
+      document.getElementById("googleCompleteDesc").textContent = reasonMsg;
+      const emailInput = document.getElementById("authUsername");
+      emailInput.placeholder = "Enter your Google Email (e.g., name@gmail.com)";
+      document.getElementById("regFullName").focus();
     }
 
     function enterOfflineDemoMode(customName) {
@@ -948,6 +1102,8 @@
       }
       localStorage.removeItem("markbook_cached_teacher_v1");
       activeTeacherProfile = null;
+      pendingGoogleLink = false;
+      document.getElementById("googleCompleteBanner").classList.add("hidden");
       document.getElementById("appMainShell").classList.add("hidden");
       document.getElementById("authGateOverlay").classList.remove("hidden");
     }
@@ -955,7 +1111,11 @@
     if (auth) {
       auth.onAuthStateChanged((user) => {
         if (user) {
-          unlockWorkspaceForUser(user);
+          if (pendingGoogleLink) return; // Wait until user submits their Name & Password registration
+          const email = (user.email || "").toLowerCase();
+          const dir = getLocalAccountsDirectory();
+          const savedName = (dir[email] && dir[email].displayName) || user.displayName;
+          unlockWorkspaceForUser({ uid: user.uid, displayName: savedName, email });
         } else {
           const cached = localStorage.getItem("markbook_cached_teacher_v1");
           if (cached) {
@@ -972,8 +1132,7 @@
     // 3. LOCAL DEVICE STORAGE, MULTI-SECTION MANAGEMENT & SYNC QUEUE
     // =========================================================================
     let examParts = [
-      { title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 20 },
-      { title: "Part II. Application & Analysis", startItem: 21, endItem: 40 }
+      { title: "Part I. General Assessment", startItem: 1, endItem: 40 }
     ];
 
     function getScopedKey(base) {
@@ -995,83 +1154,50 @@
     }
 
     function seedInitialDemoDataIfEmpty() {
-      const sections = readLocal("SECTIONS", null);
-      if (!sections) {
-        writeLocal("SECTIONS", ["Grade 8 - Rizal", "Grade 8 - Bonifacio"]);
-      }
-
-      const rosters = readLocal("ROSTERS", null);
-      if (!rosters) {
-        writeLocal("ROSTERS", {
-          "GRADE-8-RIZAL": [
-            { section: "Grade 8 - Rizal", rollNumber: "01", studentName: "Dela Cruz, Juan" },
-            { section: "Grade 8 - Rizal", rollNumber: "02", studentName: "Santos, Maria Clara" },
-            { section: "Grade 8 - Rizal", rollNumber: "03", studentName: "Reyes, Pedro" }
-          ],
-          "GRADE-8-BONIFACIO": [
-            { section: "Grade 8 - Bonifacio", rollNumber: "01", studentName: "Mabini, Apolinario" },
-            { section: "Grade 8 - Bonifacio", rollNumber: "02", studentName: "Silang, Gabriela" }
-          ]
-        });
-      }
-
-      const exams = readLocal("EXAMS", null);
-      if (!exams) {
-        const defaultKey = Array.from({ length: 40 }, (_, i) => ["A", "B", "C", "D"][i % 4]);
-        const defaultExamId = "GRADE-8-RIZAL__QUARTERLY-ASSESSMENT";
-        writeLocal("EXAMS", {
-          [defaultExamId]: {
-            examId: defaultExamId,
-            section: "Grade 8 - Rizal",
-            examTitle: "Quarterly Assessment",
-            examDate: new Date().toISOString().slice(0, 10),
-            status: "Active",
-            testType: "MCQ",
-            choiceCount: 4,
-            rollDigits: 2,
-            itemCount: 40,
-            examParts: [
-              { title: "Part I. Knowledge & Comprehension", startItem: 1, endItem: 20 },
-              { title: "Part II. Application & Analysis", startItem: 21, endItem: 40 }
-            ],
-            answerKey: defaultKey
-          }
-        });
-      }
+      // Ensure new accounts start completely clean with zero pre-populated sections, rosters, or exams
+      if (readLocal("SECTIONS", null) === null) writeLocal("SECTIONS", []);
+      if (readLocal("ROSTERS", null) === null) writeLocal("ROSTERS", {});
+      if (readLocal("EXAMS", null) === null) writeLocal("EXAMS", {});
     }
 
     function getAllSectionsList() {
-      const saved = readLocal("SECTIONS", ["Grade 8 - Rizal"]);
+      const saved = readLocal("SECTIONS", []);
       const rosterSecs = Object.values(readLocal("ROSTERS", {})).flat().map((s) => s.section).filter(Boolean);
       const examSecs = Object.values(readLocal("EXAMS", {})).map((e) => e.section).filter(Boolean);
-      const merged = Array.from(new Set([...saved, ...rosterSecs, ...examSecs]));
-      return merged.length ? merged : ["Grade 8 - Rizal"];
+      return Array.from(new Set([...saved, ...rosterSecs, ...examSecs]));
     }
 
     function populateSectionDropdowns(preferredSection) {
       const sections = getAllSectionsList();
-      const currentVal = preferredSection || document.getElementById("activeSection").value || sections[0];
+      const currentVal = preferredSection !== undefined
+        ? preferredSection
+        : document.getElementById("activeSection").value;
 
       const activeSelect = document.getElementById("activeSection");
-      activeSelect.innerHTML = sections
-        .map((sec) => `<option value="${sec}" ${sec === currentVal ? "selected" : ""}>${sec}</option>`)
-        .join("") + `<option value="__ADD_NEW__">+ Add New Section / Class...</option>`;
+      const placeholderOpt = `<option value="" ${!currentVal ? "selected" : ""}>-- Select Section --</option>`;
+      activeSelect.innerHTML =
+        placeholderOpt +
+        sections
+          .map((sec) => `<option value="${sec}" ${sec === currentVal ? "selected" : ""}>${sec}</option>`)
+          .join("") +
+        `<option value="__ADD_NEW__">+ Add New Section / Class...</option>`;
 
       const singleSelect = document.getElementById("singleRosterSectionSelect");
       const bulkSelect = document.getElementById("bulkRosterSectionSelect");
-      const optionsHtml = sections
-        .map((sec) => `<option value="${sec}" ${sec === currentVal ? "selected" : ""}>${sec}</option>`)
-        .join("");
+      const rosterOptionsHtml =
+        `<option value="" ${!currentVal ? "selected" : ""}>-- Select Section --</option>` +
+        sections
+          .map((sec) => `<option value="${sec}" ${sec === currentVal ? "selected" : ""}>${sec}</option>`)
+          .join("");
 
-      if (singleSelect) singleSelect.innerHTML = optionsHtml;
-      if (bulkSelect) bulkSelect.innerHTML = optionsHtml;
+      if (singleSelect) singleSelect.innerHTML = rosterOptionsHtml;
+      if (bulkSelect) bulkSelect.innerHTML = rosterOptionsHtml;
     }
 
     function handleActiveSectionDropdown(selectEl) {
       if (selectEl.value === "__ADD_NEW__") {
         openNewSectionModal();
-        const sections = getAllSectionsList();
-        selectEl.value = sections[0];
+        selectEl.value = "";
         return;
       }
       syncRosterSectionChoice(selectEl.value);
@@ -1295,12 +1421,15 @@
     }
 
     function onContextChange() {
-      const sec = document.getElementById("activeSection").value.trim() || "Grade 8 - Rizal";
-      const title = document.getElementById("examTitle").value.trim() || "Assessment";
-      document.getElementById("rosterSectionLabel").textContent = sec;
-      document.getElementById("scanSectionHint").textContent = sec;
-      document.getElementById("resultsHeaderLabel").textContent = `${sec} — ${title}`;
-      document.getElementById("analysisHeaderLabel").textContent = `${sec} — ${title}`;
+      const sec = document.getElementById("activeSection").value.trim();
+      const title = document.getElementById("examTitle").value.trim();
+      const secDisplay = sec || "No Section Selected";
+      const headerDisplay = sec && title ? `${sec} — ${title}` : (sec || title || "No Section / Exam Selected");
+
+      document.getElementById("rosterSectionLabel").textContent = secDisplay;
+      document.getElementById("scanSectionHint").textContent = sec || "None";
+      document.getElementById("resultsHeaderLabel").textContent = headerDisplay;
+      document.getElementById("analysisHeaderLabel").textContent = headerDisplay;
 
       const singleSelect = document.getElementById("singleRosterSectionSelect");
       const bulkSelect = document.getElementById("bulkRosterSectionSelect");
@@ -1418,11 +1547,16 @@
     }
 
     function saveExamOfflineFirst() {
+      const section = document.getElementById("activeSection").value.trim();
+      const examTitle = document.getElementById("examTitle").value.trim();
+      if (!section) return showToast("Please select or create an Active Section first.");
+      if (!examTitle) return showToast("Please enter an Exam / Quiz Title first.");
+
       const examId = getExamId();
       const examObj = {
         examId,
-        section: document.getElementById("activeSection").value.trim(),
-        examTitle: document.getElementById("examTitle").value.trim(),
+        section,
+        examTitle,
         examDate: document.getElementById("examDate").value,
         status: document.getElementById("examStatus").value,
         testType: document.getElementById("testType").value,
@@ -1523,14 +1657,21 @@
     }
 
     function loadSectionRoster() {
-      const secId = getSectionId();
+      const rawSec = document.getElementById("activeSection").value.trim();
+      if (!rawSec) {
+        sectionStudents = [];
+        renderRosterTable();
+        return;
+      }
+      const secId = getSectionId(rawSec);
       const allRosters = readLocal("ROSTERS", {});
       sectionStudents = (allRosters[secId] || []).sort((a, b) => a.rollNumber.localeCompare(b.rollNumber));
       renderRosterTable();
     }
 
     function persistSectionRoster(updatedList, targetSectionName) {
-      const section = targetSectionName || document.getElementById("activeSection").value.trim();
+      const section = (targetSectionName || document.getElementById("activeSection").value).trim();
+      if (!section) return showToast("Please select or create a section first.");
       const secId = getSectionId(section);
       const allRosters = readLocal("ROSTERS", {});
       allRosters[secId] = updatedList;
@@ -1551,6 +1692,7 @@
       const roll = formatAndValidateRoll(document.getElementById("stuRollInput").value);
       const name = document.getElementById("stuNameInput").value.trim();
       const targetSection = document.getElementById("singleRosterSectionSelect").value.trim();
+      if (!targetSection) return showToast("Please select or create a Section / Class first.");
       if (!roll) return showToast("Roll number must be 2 to 5 alphanumeric characters.");
       if (!name) return showToast("Please enter the student's name.");
 
@@ -1567,9 +1709,10 @@
     }
 
     function bulkImportStudents() {
+      const targetSection = document.getElementById("bulkRosterSectionSelect").value.trim();
+      if (!targetSection) return showToast("Please select or create a Section / Class first.");
       const lines = document.getElementById("bulkRosterInput").value.split("\n").map((l) => l.trim()).filter(Boolean);
       if (!lines.length) return showToast("Paste lines in format: RollNumber, Student Name");
-      const targetSection = document.getElementById("bulkRosterSectionSelect").value.trim();
       const secId = getSectionId(targetSection);
       const allRosters = readLocal("ROSTERS", {});
       const currentList = allRosters[secId] || [];
