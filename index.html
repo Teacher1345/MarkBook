@@ -139,8 +139,14 @@
             <path fill="#FBBC05" d="M5.28 14.24c-.24-.72-.38-1.49-.38-2.24s.14-1.52.38-2.24V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.99-3.14Z"/>
             <path fill="#EA4335" d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.99 3.14c.95-2.85 3.6-4.96 6.72-4.96Z"/>
           </svg>
-          Continue with Google Account
+          Choose &amp; Continue with Google Account
         </button>
+
+        <!-- Saved Device Accounts Switcher (For fast account selection offline or on shared devices) -->
+        <div id="savedAccountsContainer" class="hidden pt-2 border-t space-y-1.5">
+          <div class="text-[10px] font-bold uppercase text-slate-500">Registered Accounts on This Device (Click to Select):</div>
+          <div id="savedAccountsList" class="space-y-1 max-h-28 overflow-y-auto"></div>
+        </div>
 
         <button type="button" onclick="enterOfflineDemoMode()" class="w-full bg-emerald-50 hover:bg-emerald-100 border border-emerald-300 text-emerald-900 font-bold py-2 rounded-lg text-xs transition">
           Quick Preview (Offline Teacher Mode)
@@ -199,15 +205,14 @@
               <button type="button" onclick="openNewSectionModal()" title="Add New Section or Class" class="bg-blue-800 hover:bg-blue-700 border border-blue-600 text-yellow-300 px-2.5 py-1 rounded text-xs font-bold">
                 + Section
               </button>
+              <button type="button" onclick="promptDeleteCurrentSection()" title="Delete Selected Section" class="bg-red-800 hover:bg-red-700 border border-red-600 text-white px-2.5 py-1 rounded text-xs font-bold">
+                Delete Section
+              </button>
             </div>
           </div>
           <div>
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Exam / Quiz Title</label>
             <input id="examTitle" type="text" value="" placeholder="Enter Exam / Quiz Title" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
-          </div>
-          <div>
-            <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Exam / Quiz Title</label>
-            <input id="examTitle" type="text" value="Quarterly Assessment" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
           </div>
           <div>
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Exam Date</label>
@@ -224,6 +229,22 @@
         <div class="flex gap-2">
           <button type="button" onclick="saveExamOfflineFirst()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow">
             Save Exam &amp; Key
+          </button>
+        </div>
+      </div>
+
+      <!-- Inline Confirmation Bar for Deleting a Section -->
+      <div id="deleteSectionConfirmBar" class="hidden mt-2 bg-red-50 border border-red-300 text-red-900 p-3 rounded-xl shadow flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div>
+          <span class="font-bold">Delete Section "<span id="deleteSectionTargetName"></span>"?</span>
+          <span class="text-red-700 ml-1">This will permanently remove the section from your list along with its registered student roster.</span>
+        </div>
+        <div class="flex gap-2">
+          <button type="button" onclick="confirmDeleteCurrentSection()" class="bg-red-700 hover:bg-red-600 text-white px-3.5 py-1.5 rounded-lg font-bold">
+            Yes, Delete Section
+          </button>
+          <button type="button" onclick="cancelDeleteCurrentSection()" class="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg font-semibold">
+            Cancel
           </button>
         </div>
       </div>
@@ -267,14 +288,17 @@
             <button type="button" onclick="openNewSectionModal()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-3 py-2 rounded-lg text-xs font-bold shadow">
               + Add New Section / Class
             </button>
+            <button type="button" onclick="promptDeleteCurrentSection()" class="bg-red-800 hover:bg-red-700 text-white px-3 py-2 rounded-lg text-xs font-bold shadow">
+              Delete Section
+            </button>
             <button type="button" onclick="queueRosterSheetSync()" id="syncRosterBtn" class="bg-emerald-700 hover:bg-emerald-600 text-white px-3 py-2 rounded-lg text-xs font-bold shadow">
               Sync Rosters to Google Sheet
             </button>
             <button type="button" onclick="deleteSelectedStudents()" class="bg-amber-600 hover:bg-amber-500 text-white px-3 py-2 rounded-lg text-xs font-bold">
               Delete Selected
             </button>
-            <button type="button" onclick="deleteEntireSectionRoster()" class="bg-red-700 hover:bg-red-600 text-white px-3 py-2 rounded-lg text-xs font-bold">
-              Bulk Delete Section
+            <button type="button" onclick="deleteEntireSectionRoster()" class="bg-red-600 hover:bg-red-500 text-white px-3 py-2 rounded-lg text-xs font-bold">
+              Clear Learners
             </button>
           </div>
         </div>
@@ -342,14 +366,14 @@
       <section id="tab-setup" class="tab-panel hidden space-y-5">
         <div class="grid md:grid-cols-4 gap-4 bg-slate-50 p-4 rounded-xl border">
           <div>
-            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Test Type</label>
+            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Default Test Type</label>
             <select id="testType" onchange="onTestTypeChange()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white">
               <option value="MCQ">Multiple Choice (3–10 Choices)</option>
               <option value="TF">True or False (T, F)</option>
             </select>
           </div>
           <div id="choiceCountContainer">
-            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Choices (3–10)</label>
+            <label class="block text-xs font-bold uppercase text-blue-900 mb-1">Default Choices (3–10)</label>
             <select id="choiceCount" onchange="onTestTypeChange()" class="w-full border rounded-lg p-2.5 text-sm font-semibold bg-white">
               <option value="3">3 Choices (A - C)</option>
               <option value="4" selected>4 Choices (A - D)</option>
@@ -376,12 +400,12 @@
           </div>
         </div>
 
-        <!-- Exam Parts / Sub-Sections Builder -->
+        <!-- Exam Parts / Sub-Sections Builder with Per-Part Test Type & Choices -->
         <div class="bg-blue-50/70 border border-blue-200 rounded-xl p-4 space-y-3">
           <div class="flex flex-wrap justify-between items-center gap-2">
             <div>
-              <h3 class="text-xs font-bold uppercase text-blue-950">Exam Parts / Sub-Sections (Shown on A4 OMR Sheet &amp; Analysis)</h3>
-              <p class="text-[11px] text-slate-600">Divide the exam into distinct parts (e.g., Part I. Knowledge, Part II. Comprehension, Part III. Problem Solving).</p>
+              <h3 class="text-xs font-bold uppercase text-blue-950">Exam Parts / Sub-Sections (Custom Test Type &amp; Choices per Part)</h3>
+              <p class="text-[11px] text-slate-600">Configure each part with its own item range, test type (Multiple Choice or True/False), and number of choices (3–10).</p>
             </div>
             <div class="flex gap-2">
               <button type="button" onclick="resetDefaultParts()" class="bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 px-3 py-1.5 rounded-lg text-xs font-semibold">
@@ -860,6 +884,41 @@
       const dir = getLocalAccountsDirectory();
       dir[emailKey.toLowerCase()] = profileObj;
       localStorage.setItem("markbook_registered_accounts_v1", JSON.stringify(dir));
+      renderSavedAccountsList();
+    }
+
+    function renderSavedAccountsList() {
+      const container = document.getElementById("savedAccountsContainer");
+      const listEl = document.getElementById("savedAccountsList");
+      if (!container || !listEl) return;
+
+      const entries = Object.values(getLocalAccountsDirectory());
+      if (!entries.length) {
+        container.classList.add("hidden");
+        return;
+      }
+
+      container.classList.remove("hidden");
+      listEl.innerHTML = entries
+        .map(
+          (acc) => `
+          <button type="button" onclick="prefillSavedAccount('${acc.email}')" class="w-full flex items-center justify-between px-3 py-1.5 rounded-lg border border-slate-200 hover:bg-blue-50 text-left text-xs transition">
+            <div>
+              <span class="font-bold text-blue-950">${acc.displayName}</span>
+              <span class="block text-[10px] text-slate-500">${acc.email}</span>
+            </div>
+            <span class="text-[10px] font-bold text-blue-800">Select →</span>
+          </button>`
+        )
+        .join("");
+    }
+
+    function prefillSavedAccount(email) {
+      setAuthMode("signin");
+      document.getElementById("authUsername").value = email;
+      document.getElementById("authPassword").value = "";
+      document.getElementById("authPassword").focus();
+      showToast(`Selected ${email}. Enter your password or click Choose & Continue with Google Account.`);
     }
 
     function setAuthMode(mode) {
@@ -1021,6 +1080,10 @@
         return promptGoogleRegistrationFallback("Firebase Auth unavailable in offline mode.");
       }
       try {
+        // Ensure any lingering session is cleared first so Google's account chooser always appears
+        if (auth.currentUser) {
+          await auth.signOut().catch(() => {});
+        }
         const provider = new firebase.auth.GoogleAuthProvider();
         provider.setCustomParameters({ prompt: "select_account" });
         const result = await auth.signInWithPopup(provider);
@@ -1097,16 +1160,22 @@
     }
 
     async function signOutTeacher() {
-      if (auth && (!activeTeacherProfile || !activeTeacherProfile.isDemo)) {
+      if (auth) {
         await auth.signOut().catch(() => {});
       }
       localStorage.removeItem("markbook_cached_teacher_v1");
       activeTeacherProfile = null;
       pendingGoogleLink = false;
+      document.getElementById("authPassword").value = "";
       document.getElementById("googleCompleteBanner").classList.add("hidden");
       document.getElementById("appMainShell").classList.add("hidden");
       document.getElementById("authGateOverlay").classList.remove("hidden");
+      renderSavedAccountsList();
+      showToast("Signed out. You can choose a different Google account or email to sign in.");
     }
+
+    // Render saved device accounts on initial load
+    renderSavedAccountsList();
 
     if (auth) {
       auth.onAuthStateChanged((user) => {
@@ -1132,7 +1201,7 @@
     // 3. LOCAL DEVICE STORAGE, MULTI-SECTION MANAGEMENT & SYNC QUEUE
     // =========================================================================
     let examParts = [
-      { title: "Part I. General Assessment", startItem: 1, endItem: 40 }
+      { title: "Part I. General Assessment", startItem: 1, endItem: 40, testType: "MCQ", choiceCount: 4 }
     ];
 
     function getScopedKey(base) {
@@ -1234,6 +1303,47 @@
       showToast(`Section "${rawName}" added and selected.`);
     }
 
+    function promptDeleteCurrentSection() {
+      const targetSec = document.getElementById("activeSection").value.trim();
+      if (!targetSec) return showToast("Please select a section first to delete it.");
+      document.getElementById("deleteSectionTargetName").textContent = targetSec;
+      document.getElementById("deleteSectionConfirmBar").classList.remove("hidden");
+    }
+
+    function cancelDeleteCurrentSection() {
+      document.getElementById("deleteSectionConfirmBar").classList.add("hidden");
+    }
+
+    function confirmDeleteCurrentSection() {
+      const targetSec = document.getElementById("activeSection").value.trim();
+      document.getElementById("deleteSectionConfirmBar").classList.add("hidden");
+      if (!targetSec) return;
+
+      const secId = getSectionId(targetSec);
+
+      // Remove from saved sections list
+      const updatedSections = getAllSectionsList().filter((s) => s !== targetSec);
+      writeLocal("SECTIONS", updatedSections);
+
+      // Remove section's roster from local storage
+      const allRosters = readLocal("ROSTERS", {});
+      if (allRosters[secId]) {
+        delete allRosters[secId];
+        writeLocal("ROSTERS", allRosters);
+      }
+
+      // Queue cloud deletion & Google Sheet roster refresh
+      const remainingStudents = Object.values(allRosters).flat();
+      enqueueSyncTask({ type: "DELETE_SECTION", dedupeKey: `DEL_SEC_${secId}`, secId });
+      enqueueSyncTask({ type: "SYNC_SHEET_ROSTER", dedupeKey: "SYNC_SHEET_ROSTER_ALL", students: remainingStudents });
+
+      // Reset dropdowns and refresh UI
+      const nextSelection = updatedSections[0] || "";
+      populateSectionDropdowns(nextSelection);
+      onContextChange();
+      showToast(`Deleted section "${targetSec}" and its roster.`);
+    }
+
     function enqueueSyncTask(task) {
       const outbox = readLocal("OUTBOX", []);
       const filtered = task.dedupeKey ? outbox.filter((t) => t.dedupeKey !== task.dedupeKey) : outbox;
@@ -1327,6 +1437,8 @@
               students: task.students,
               updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             });
+          } else if (task.type === "DELETE_SECTION") {
+            await db.doc(`${scope}/rosters/${task.secId}`).delete();
           } else if (task.type === "DELETE_EXAM") {
             await db.doc(`${scope}/omr_exams/${task.examId}`).delete();
           } else if (task.type === "SAVE_SCAN") {
@@ -1411,6 +1523,25 @@
       return ALL_LETTERS.slice(0, Math.min(10, Math.max(3, numChoices)));
     }
 
+    function getOptionsForItem(itemNum) {
+      const part = getPartForItem(itemNum);
+      if (part && part.testType) {
+        if (part.testType === "TF") return ["T", "F"];
+        const n = parseInt(part.choiceCount) || 4;
+        return ALL_LETTERS.slice(0, Math.min(10, Math.max(3, n)));
+      }
+      return getActiveOptions();
+    }
+
+    function getMaxChoicesAcrossExam(totalItems) {
+      let maxLen = getActiveOptions().length;
+      for (let i = 1; i <= totalItems; i++) {
+        const len = getOptionsForItem(i).length;
+        if (len > maxLen) maxLen = len;
+      }
+      return maxLen;
+    }
+
     function getExamId() {
       const sec = document.getElementById("activeSection").value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "GENERAL";
       const title = document.getElementById("examTitle").value.trim().toUpperCase().replace(/[^A-Z0-9]+/g, "-") || "EXAM";
@@ -1478,29 +1609,47 @@
     function renderExamPartsEditor() {
       const container = document.getElementById("examPartsList");
       const totalItems = parseInt(document.getElementById("itemCount").value) || 40;
+      const defaultType = document.getElementById("testType").value;
+      const defaultChoices = parseInt(document.getElementById("choiceCount").value) || 4;
       container.innerHTML = "";
 
       examParts.forEach((part, idx) => {
+        if (!part.testType) part.testType = defaultType;
+        if (!part.choiceCount) part.choiceCount = defaultChoices;
+        const isTF = part.testType === "TF";
+
         const row = document.createElement("div");
-        row.className = "grid grid-cols-12 gap-2 items-center bg-white border rounded-lg p-2";
+        row.className = "grid grid-cols-12 gap-2 items-center bg-white border rounded-lg p-2.5 shadow-sm";
         row.innerHTML = `
-          <div class="col-span-6 sm:col-span-7">
-            <input type="text" value="${part.title}" onchange="updateExamPart(${idx}, 'title', this.value)" placeholder="Part Title (e.g., Part I. Multiple Choice)" class="w-full border rounded px-2.5 py-1 text-xs font-semibold text-blue-950" />
+          <div class="col-span-12 sm:col-span-4">
+            <label class="block text-[9px] uppercase font-bold text-slate-400 mb-0.5">Part Title</label>
+            <input type="text" value="${part.title}" onchange="updateExamPart(${idx}, 'title', this.value)" placeholder="Part Title" class="w-full border rounded px-2.5 py-1 text-xs font-semibold text-blue-950" />
           </div>
-          <div class="col-span-2">
-            <div class="flex items-center gap-1">
-              <span class="text-[10px] text-slate-500 font-bold">From</span>
-              <input type="number" min="1" max="${totalItems}" value="${part.startItem}" onchange="updateExamPart(${idx}, 'startItem', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-mono text-center" />
-            </div>
+          <div class="col-span-3 sm:col-span-2">
+            <label class="block text-[9px] uppercase font-bold text-slate-400 mb-0.5">From Item</label>
+            <input type="number" min="1" max="${totalItems}" value="${part.startItem}" onchange="updateExamPart(${idx}, 'startItem', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-mono text-center" />
           </div>
-          <div class="col-span-2">
-            <div class="flex items-center gap-1">
-              <span class="text-[10px] text-slate-500 font-bold">To</span>
-              <input type="number" min="1" max="${totalItems}" value="${part.endItem}" onchange="updateExamPart(${idx}, 'endItem', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-mono text-center" />
-            </div>
+          <div class="col-span-3 sm:col-span-2">
+            <label class="block text-[9px] uppercase font-bold text-slate-400 mb-0.5">To Item</label>
+            <input type="number" min="1" max="${totalItems}" value="${part.endItem}" onchange="updateExamPart(${idx}, 'endItem', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-mono text-center" />
           </div>
-          <div class="col-span-2 sm:col-span-1 text-right">
-            <button type="button" onclick="removeExamPart(${idx})" class="text-xs text-red-600 hover:underline font-bold px-1">Remove</button>
+          <div class="col-span-3 sm:col-span-2">
+            <label class="block text-[9px] uppercase font-bold text-slate-400 mb-0.5">Test Type</label>
+            <select onchange="updateExamPart(${idx}, 'testType', this.value)" class="w-full border rounded px-1.5 py-1 text-xs font-semibold bg-white">
+              <option value="MCQ" ${!isTF ? "selected" : ""}>MCQ</option>
+              <option value="TF" ${isTF ? "selected" : ""}>True/False</option>
+            </select>
+          </div>
+          <div class="col-span-2 sm:col-span-1">
+            <label class="block text-[9px] uppercase font-bold text-slate-400 mb-0.5">Choices</label>
+            <select onchange="updateExamPart(${idx}, 'choiceCount', this.value)" ${isTF ? "disabled" : ""} class="w-full border rounded px-1 py-1 text-xs font-semibold bg-white ${isTF ? "opacity-40" : ""}">
+              ${[3, 4, 5, 6, 7, 8, 9, 10]
+                .map((n) => `<option value="${n}" ${Number(part.choiceCount) === n ? "selected" : ""}>${n}</option>`)
+                .join("")}
+            </select>
+          </div>
+          <div class="col-span-1 text-right pt-3">
+            <button type="button" onclick="removeExamPart(${idx})" title="Remove Part" class="text-xs text-red-600 hover:underline font-bold">✕</button>
           </div>
         `;
         container.appendChild(row);
@@ -1511,6 +1660,11 @@
       if (!examParts[idx]) return;
       if (field === "title") {
         examParts[idx].title = value.trim() || `Part ${idx + 1}`;
+      } else if (field === "testType") {
+        examParts[idx].testType = value;
+        renderExamPartsEditor();
+      } else if (field === "choiceCount") {
+        examParts[idx].choiceCount = Math.min(10, Math.max(3, parseInt(value) || 4));
       } else {
         examParts[idx][field] = Math.max(1, parseInt(value) || 1);
       }
@@ -1523,11 +1677,38 @@
       const lastEnd = examParts.length ? examParts[examParts.length - 1].endItem : 0;
       const nextStart = Math.min(totalItems, lastEnd + 1);
       const roman = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII"][examParts.length] || (examParts.length + 1);
+      const defaultType = document.getElementById("testType").value;
+      const defaultChoices = parseInt(document.getElementById("choiceCount").value) || 4;
       examParts.push({
         title: `Part ${roman}. Section ${examParts.length + 1}`,
         startItem: nextStart,
-        endItem: totalItems
+        endItem: totalItems,
+        testType: defaultType,
+        choiceCount: defaultChoices
       });
+      renderExamPartsEditor();
+      buildKeyGrid();
+      renderPrintableSheet();
+    }
+
+    function removeExamPart(idx) {
+      examParts.splice(idx, 1);
+      renderExamPartsEditor();
+      buildKeyGrid();
+      renderPrintableSheet();
+    }
+
+    function resetDefaultParts() {
+      const totalItems = parseInt(document.getElementById("itemCount").value) || 40;
+      const defaultType = document.getElementById("testType").value;
+      const defaultChoices = parseInt(document.getElementById("choiceCount").value) || 4;
+      examParts = [{
+        title: "Part I. General Assessment",
+        startItem: 1,
+        endItem: totalItems,
+        testType: defaultType,
+        choiceCount: defaultChoices
+      }];
       renderExamPartsEditor();
       buildKeyGrid();
       renderPrintableSheet();
@@ -1677,7 +1858,13 @@
       document.getElementById("itemCount").value = ex.itemCount || ex.answerKey.length;
       examParts = Array.isArray(ex.examParts) && ex.examParts.length
         ? JSON.parse(JSON.stringify(ex.examParts))
-        : [{ title: "Part I. General Assessment", startItem: 1, endItem: ex.itemCount || ex.answerKey.length }];
+        : [{
+            title: "Part I. General Assessment",
+            startItem: 1,
+            endItem: ex.itemCount || ex.answerKey.length,
+            testType: ex.testType || "MCQ",
+            choiceCount: ex.choiceCount || 4
+          }];
 
       onTestTypeChange();
       answerKey = [...ex.answerKey];
@@ -1850,6 +2037,7 @@
       document.getElementById("choiceCountContainer").style.opacity = isTF ? "0.4" : "1";
       document.getElementById("choiceCount").disabled = isTF;
       buildKeyGrid();
+      renderPrintableSheet();
     }
 
     function onItemCountChange() {
@@ -1867,10 +2055,12 @@
       count = Math.min(100, Math.max(10, count));
       document.getElementById("itemCount").value = count;
 
-      const options = getActiveOptions();
       const grid = document.getElementById("answerKeyGrid");
       grid.innerHTML = "";
-      answerKey = Array.from({ length: count }, (_, i) => (options.includes(answerKey[i]) ? answerKey[i] : options[0]));
+      answerKey = Array.from({ length: count }, (_, i) => {
+        const itemOpts = getOptionsForItem(i + 1);
+        return itemOpts.includes(answerKey[i]) ? answerKey[i] : itemOpts[0];
+      });
 
       const numCols = 5;
       const rowsPerCol = Math.ceil(count / numCols);
@@ -1886,12 +2076,14 @@
           if (idx >= count) break;
           const itemNum = idx + 1;
           const part = getPartForItem(itemNum);
+          const itemOptions = getOptionsForItem(itemNum);
 
           if (part && part.title !== currentPartBanner) {
             currentPartBanner = part.title;
             const partHeader = document.createElement("div");
-            partHeader.className = "bg-blue-950 text-yellow-300 text-[10px] font-bold px-2 py-1 rounded truncate";
-            partHeader.textContent = part.title;
+            const typeTag = part.testType === "TF" ? "T/F" : `${part.choiceCount || 4} Opts`;
+            partHeader.className = "bg-blue-950 text-yellow-300 text-[10px] font-bold px-2 py-1 rounded flex justify-between items-center gap-1";
+            partHeader.innerHTML = `<span class="truncate">${part.title}</span><span class="text-[8.5px] bg-blue-800 text-white px-1 rounded shrink-0">${typeTag}</span>`;
             colDiv.appendChild(partHeader);
           }
 
@@ -1900,7 +2092,7 @@
           card.innerHTML = `
             <span class="font-bold text-xs text-blue-950">${itemNum}.</span>
             <select onchange="answerKey[${idx}] = this.value" class="border rounded px-1.5 py-0.5 text-xs font-bold bg-white">
-              ${options.map((opt) => `<option value="${opt}" ${answerKey[idx] === opt ? "selected" : ""}>${opt}</option>`).join("")}
+              ${itemOptions.map((opt) => `<option value="${opt}" ${answerKey[idx] === opt ? "selected" : ""}>${opt}</option>`).join("")}
             </select>
           `;
           colDiv.appendChild(card);
@@ -1911,13 +2103,18 @@
 
     function renderPrintableSheet() {
       const count = parseInt(document.getElementById("itemCount").value) || 40;
-      const type = document.getElementById("testType").value;
-      const options = getActiveOptions();
       const rollDigits = parseInt(document.getElementById("rollDigits").value) || 2;
       const sec = document.getElementById("activeSection").value.trim();
 
+      const uniquePartTypes = Array.from(new Set(examParts.map((p) =>
+        p.testType === "TF" ? "True/False" : `MCQ (${p.choiceCount || 4} Choices)`
+      )));
+      const summaryTypeLabel = uniquePartTypes.length > 1
+        ? `Mixed Format (${uniquePartTypes.join(" & ")})`
+        : (uniquePartTypes[0] || "Multiple Choice");
+
       document.getElementById("sheetHeaderTitle").textContent = document.getElementById("examTitle").value;
-      document.getElementById("sheetSubHeader").textContent = `Section: ${sec} • ${type === "TF" ? "True / False" : `Multiple Choice (${options.length} Choices)`} • ${count} Items`;
+      document.getElementById("sheetSubHeader").textContent = `Section: ${sec} • ${summaryTypeLabel} • ${count} Items`;
       document.getElementById("sheetFooterCode").textContent = getExamId();
 
       const rollMatrix = document.getElementById("rollMatrixContainer");
@@ -1930,9 +2127,10 @@
       rollHtml += `</div>`;
       rollMatrix.innerHTML = rollHtml;
 
-      let numCols = options.length >= 8 ? 2 : options.length >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
+      const maxChoices = getMaxChoicesAcrossExam(count);
+      let numCols = maxChoices >= 8 ? 2 : maxChoices >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
       const rowsPerCol = Math.ceil(count / numCols);
-      const isCompact = rowsPerCol > 25 || options.length >= 7;
+      const isCompact = rowsPerCol > 25 || maxChoices >= 7;
       const bubbleSize = isCompact ? "14.5px" : "17.5px";
       const bubbleFont = isCompact ? "8px" : "9.5px";
       const rowPy = rowsPerCol > 35 ? "1px" : "2.5px";
@@ -1951,14 +2149,15 @@
           if (itemNum > count) break;
 
           const part = getPartForItem(itemNum);
+          const itemOptions = getOptionsForItem(itemNum);
+
           if (part && part.title !== activePartInCol) {
             activePartInCol = part.title;
             const partBanner = document.createElement("div");
-            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-1.5 py-0.5 my-0.5 rounded-sm text-[8.5px]";
+            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-1.5 py-0.5 my-0.5 rounded-sm text-[8.5px] flex justify-between items-center";
             const isContinuation = itemNum > part.startItem;
-            partBanner.textContent = isContinuation
-              ? `${part.title} (cont.)`
-              : `${part.title} (${part.startItem}–${part.endItem})`;
+            const partTypeBadge = part.testType === "TF" ? "T/F" : `A–${ALL_LETTERS[(part.choiceCount || 4) - 1]}`;
+            partBanner.innerHTML = `<span>${isContinuation ? `${part.title} (cont.)` : `${part.title} (${part.startItem}–${part.endItem})`}</span><span class="text-yellow-300 text-[7.5px] ml-1">${partTypeBadge}</span>`;
             colWrapper.appendChild(partBanner);
           }
 
@@ -1966,7 +2165,7 @@
           rowDiv.style.paddingTop = rowPy;
           rowDiv.style.paddingBottom = rowPy;
           rowDiv.className = "flex items-center justify-between border-b border-slate-100 last:border-none";
-          const bubblesHtml = options.map((opt) => `<span class="omr-bubble" style="width:${bubbleSize};height:${bubbleSize};font-size:${bubbleFont};">${opt}</span>`).join("");
+          const bubblesHtml = itemOptions.map((opt) => `<span class="omr-bubble" style="width:${bubbleSize};height:${bubbleSize};font-size:${bubbleFont};">${opt}</span>`).join("");
           rowDiv.innerHTML = `<span class="font-bold text-slate-900 mr-1.5" style="font-size:${isCompact ? "9.5px" : "11px"};min-width:22px;">${itemNum}.</span><div class="flex items-center gap-[3px] flex-1 justify-start">${bubblesHtml}</div>`;
           colWrapper.appendChild(rowDiv);
         }
@@ -2024,7 +2223,6 @@
     }
 
     function simulateDemoScan() {
-      const options = getActiveOptions();
       const nextRollIdx = Object.keys(readLocal("SCANS", {})[getExamId()] || {}).length;
       const targetStu = sectionStudents[nextRollIdx] || { rollNumber: String(nextRollIdx + 1).padStart(2, "0"), studentName: `Sample Learner ${nextRollIdx + 1}` };
 
@@ -2032,8 +2230,9 @@
       document.getElementById("scanStudentName").value = targetStu.studentName;
 
       const simulatedResponses = answerKey.map((correctAns, idx) => {
+        const itemOptions = getOptionsForItem(idx + 1);
         if ((idx + nextRollIdx) % 4 === 0) {
-          return options.find((o) => o !== correctAns) || options[0];
+          return itemOptions.find((o) => o !== correctAns) || itemOptions[0];
         }
         return correctAns;
       });
@@ -2092,8 +2291,8 @@
       lookupStudentByRoll();
 
       const totalItems = answerKey.length;
-      const options = getActiveOptions();
-      let numCols = options.length >= 8 ? 2 : options.length >= 6 ? (totalItems > 45 ? 3 : 2) : totalItems > 60 ? 4 : totalItems > 25 ? 3 : 2;
+      const maxChoices = getMaxChoicesAcrossExam(totalItems);
+      let numCols = maxChoices >= 8 ? 2 : maxChoices >= 6 ? (totalItems > 45 ? 3 : 2) : totalItems > 60 ? 4 : totalItems > 25 ? 3 : 2;
       const rowsPerCol = Math.ceil(totalItems / numCols);
       const detectedResponses = [];
 
@@ -2105,12 +2304,13 @@
       for (let q = 0; q < totalItems; q++) {
         const colIdx = Math.floor(q / rowsPerCol);
         const rowIdx = q % rowsPerCol;
+        const itemOptions = getOptionsForItem(q + 1);
         let maxPixels = 0;
         let chosenOption = "";
 
-        options.forEach((opt, optIdx) => {
+        itemOptions.forEach((opt, optIdx) => {
           const colWidth = regionW / numCols;
-          const optSpacing = (colWidth * 0.72) / options.length;
+          const optSpacing = (colWidth * 0.72) / itemOptions.length;
           const cellX = startX + colIdx * colWidth + colWidth * 0.22 + optIdx * optSpacing;
           const cellY = startY + rowIdx * (regionH / rowsPerCol);
           const rect = new cv.Rect(Math.max(0, Math.min(Math.floor(cellX), thresh.cols - 14)), Math.max(0, Math.min(Math.floor(cellY), thresh.rows - 14)), 12, 12);
@@ -2171,17 +2371,17 @@
       const examId = getExamId();
       const allScans = readLocal("SCANS", {});
       const records = Object.values(allScans[examId] || {});
-      const options = getActiveOptions();
       const totalLearners = records.length;
 
       const rows = answerKey.map((correctKey, idx) => {
         const itemNum = idx + 1;
         const part = getPartForItem(itemNum);
+        const itemOptions = getOptionsForItem(itemNum);
         let correctCount = 0;
         let wrongCount = 0;
         let blankCount = 0;
         const dist = {};
-        options.forEach((o) => (dist[o] = 0));
+        itemOptions.forEach((o) => (dist[o] = 0));
 
         records.forEach((rec) => {
           const ans = (rec.responses && rec.responses[idx]) ? String(rec.responses[idx]).trim() : "";
@@ -2206,7 +2406,7 @@
           else remark = "Needs Remediation";
         }
 
-        const distSummary = options.map((o) => `${o}:${dist[o]}`).join(" | ");
+        const distSummary = itemOptions.map((o) => `${o}:${dist[o]}`).join(" | ");
 
         return {
           itemNumber: itemNum,
