@@ -39,20 +39,43 @@
   <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 
   <style>
-    @page { size: A4 portrait; margin: 8mm; }
+    @page { size: A4 portrait; margin: 5mm; }
     @media print {
-      body { background: #fff !important; margin: 0 !important; padding: 0 !important; }
+      html, body {
+        width: 210mm !important;
+        height: 297mm !important;
+        background: #fff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        overflow: hidden !important;
+      }
       body * { visibility: hidden; }
       #printableSheet, #printableSheet * { visibility: visible; }
       #printableSheet {
-        position: fixed; left: 0; top: 0;
-        width: 194mm !important; height: 281mm !important;
-        max-width: none !important; margin: 0 !important; padding: 6mm !important;
-        border: 1.5px solid #000 !important; box-shadow: none !important;
-        box-sizing: border-box; overflow: hidden;
+        position: fixed !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 200mm !important;
+        height: 287mm !important;
+        min-height: 287mm !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 5mm !important;
+        border: 1.5px solid #000 !important;
+        box-shadow: none !important;
+        box-sizing: border-box !important;
+        display: flex !important;
+        flex-direction: column !important;
+        justify-content: space-between !important;
       }
     }
-    .a4-sheet { width: 210mm; min-height: 297mm; padding: 8mm; box-sizing: border-box; }
+    .a4-sheet {
+      width: 210mm;
+      height: 297mm;
+      min-height: 297mm;
+      padding: 6mm;
+      box-sizing: border-box;
+    }
     .omr-bubble {
       border: 1.4px solid #1e3a8a; border-radius: 50%;
       display: inline-flex; align-items: center; justify-content: center;
@@ -474,9 +497,9 @@
               </div>
             </div>
 
-            <div id="omrBubbleContainer" class="flex-1 grid gap-x-3 items-start content-start py-1"></div>
+            <div id="omrBubbleContainer" class="flex-1 grid gap-x-3 items-stretch py-1 min-h-0"></div>
 
-            <div class="flex justify-between items-end pt-2 border-t border-slate-200 mt-2">
+            <div class="flex justify-between items-end pt-2 border-t border-slate-200 mt-1">
               <div class="anchor-box"></div>
               <span id="sheetFooterCode" class="text-[9px] text-slate-500 font-mono">GRADE-8-RIZAL__QUARTERLY-ASSESSMENT</span>
               <div class="anchor-box"></div>
@@ -2130,10 +2153,9 @@
       const maxChoices = getMaxChoicesAcrossExam(count);
       let numCols = maxChoices >= 8 ? 2 : maxChoices >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
       const rowsPerCol = Math.ceil(count / numCols);
-      const isCompact = rowsPerCol > 25 || maxChoices >= 7;
-      const bubbleSize = isCompact ? "14.5px" : "17.5px";
-      const bubbleFont = isCompact ? "8px" : "9.5px";
-      const rowPy = rowsPerCol > 35 ? "1px" : "2.5px";
+      const isCompact = rowsPerCol > 26 || maxChoices >= 7;
+      const bubbleSize = rowsPerCol <= 15 ? "20px" : rowsPerCol <= 22 ? "18.5px" : isCompact ? "15px" : "17.5px";
+      const bubbleFont = rowsPerCol <= 15 ? "10.5px" : rowsPerCol <= 22 ? "9.5px" : isCompact ? "8px" : "9px";
 
       const container = document.getElementById("omrBubbleContainer");
       container.style.gridTemplateColumns = `repeat(${numCols}, minmax(0, 1fr))`;
@@ -2141,12 +2163,17 @@
 
       for (let c = 0; c < numCols; c++) {
         const colWrapper = document.createElement("div");
-        colWrapper.className = "border border-slate-300 rounded px-2 py-1";
+        colWrapper.className = "border border-slate-300 rounded px-2.5 py-1.5 h-full flex flex-col justify-between";
         let activePartInCol = null;
 
         for (let r = 0; r < rowsPerCol; r++) {
           const itemNum = c * rowsPerCol + r + 1;
-          if (itemNum > count) break;
+          if (itemNum > count) {
+            const spacerDiv = document.createElement("div");
+            spacerDiv.className = "flex-1";
+            colWrapper.appendChild(spacerDiv);
+            continue;
+          }
 
           const part = getPartForItem(itemNum);
           const itemOptions = getOptionsForItem(itemNum);
@@ -2154,7 +2181,7 @@
           if (part && part.title !== activePartInCol) {
             activePartInCol = part.title;
             const partBanner = document.createElement("div");
-            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-1.5 py-0.5 my-0.5 rounded-sm text-[8.5px] flex justify-between items-center";
+            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-1.5 py-0.5 my-0.5 rounded-sm text-[8.5px] flex justify-between items-center shrink-0";
             const isContinuation = itemNum > part.startItem;
             const partTypeBadge = part.testType === "TF" ? "T/F" : `A–${ALL_LETTERS[(part.choiceCount || 4) - 1]}`;
             partBanner.innerHTML = `<span>${isContinuation ? `${part.title} (cont.)` : `${part.title} (${part.startItem}–${part.endItem})`}</span><span class="text-yellow-300 text-[7.5px] ml-1">${partTypeBadge}</span>`;
@@ -2162,11 +2189,9 @@
           }
 
           const rowDiv = document.createElement("div");
-          rowDiv.style.paddingTop = rowPy;
-          rowDiv.style.paddingBottom = rowPy;
-          rowDiv.className = "flex items-center justify-between border-b border-slate-100 last:border-none";
+          rowDiv.className = "flex-1 flex items-center justify-between border-b border-slate-100 last:border-none";
           const bubblesHtml = itemOptions.map((opt) => `<span class="omr-bubble" style="width:${bubbleSize};height:${bubbleSize};font-size:${bubbleFont};">${opt}</span>`).join("");
-          rowDiv.innerHTML = `<span class="font-bold text-slate-900 mr-1.5" style="font-size:${isCompact ? "9.5px" : "11px"};min-width:22px;">${itemNum}.</span><div class="flex items-center gap-[3px] flex-1 justify-start">${bubblesHtml}</div>`;
+          rowDiv.innerHTML = `<span class="font-bold text-slate-900 mr-1.5" style="font-size:${isCompact ? "9.5px" : "11px"};min-width:22px;">${itemNum}.</span><div class="flex items-center gap-1 flex-1 justify-start">${bubblesHtml}</div>`;
           colWrapper.appendChild(rowDiv);
         }
         container.appendChild(colWrapper);
