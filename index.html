@@ -643,21 +643,21 @@
           <div>
             <div class="font-bold text-blue-950 text-sm flex items-center justify-between">
               <span>Windows 10 / 11 PC</span>
-              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">.EXE</span>
+              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">1-FILE SETUP</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              Download the <strong>MarkBook_Setup.exe Builder</strong> (uses Windows' native <code>IExpress.exe</code> packager) and <strong>MarkBook.html</strong> to compile a standalone offline <code>MarkBook_Setup.exe</code> installer.
+              Download the single-file <strong>MarkBook_Windows_Installer.cmd</strong>. Double-click it on any Windows PC to install the standalone offline app, create Desktop &amp; Start Menu shortcuts, and build <code>MarkBook_Setup.exe</code>.
             </p>
           </div>
           <div class="space-y-1.5">
-            <button type="button" onclick="downloadWindowsExeInstallerKit()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px]">
-              1. Download .EXE Installer Kit
+            <button type="button" onclick="downloadStandaloneWindowsInstaller()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px] shadow">
+              Download Windows 1-File Installer
             </button>
             <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
-              2. Download MarkBook.html
+              Download MarkBook.html (Universal)
             </button>
             <button type="button" onclick="triggerNativePwaInstall()" class="w-full border border-slate-300 hover:bg-slate-200 text-slate-800 font-bold py-1.5 rounded-lg text-[11px]">
-              3. Direct Edge/Chrome Install
+              Direct Edge / Chrome App Install
             </button>
           </div>
         </div>
@@ -667,18 +667,18 @@
           <div>
             <div class="font-bold text-emerald-950 text-sm flex items-center justify-between">
               <span>Android Phone / Tablet</span>
-              <span class="text-[10px] font-mono bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">.APK</span>
+              <span class="text-[10px] font-mono bg-emerald-100 text-emerald-900 px-1.5 py-0.5 rounded">ANDROID / APK</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              Tap <strong>Install Android App</strong> (or Chrome <strong>Menu ⋮ → Install App</strong>) to install directly on Android, or download the APK build configuration.
+              Tap <strong>Install Android App</strong> (or Chrome <strong>Menu ⋮ → Install App</strong>) for an instant home-screen app, or download the standalone offline bundle.
             </p>
           </div>
           <div class="space-y-1.5">
             <button type="button" onclick="triggerNativePwaInstall()" class="w-full bg-emerald-700 hover:bg-emerald-600 text-white font-bold py-2 rounded-lg text-[11px]">
-              Install Android App
+              Install Android App Now
             </button>
-            <button type="button" onclick="downloadMobileBuilderBundle('android')" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
-              Download APK Build Config
+            <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              Download Standalone Offline File
             </button>
           </div>
         </div>
@@ -691,29 +691,29 @@
               <span class="text-[10px] font-mono bg-slate-200 text-slate-800 px-1.5 py-0.5 rounded">iOS / iPadOS</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              In Safari or Chrome, tap <strong>Share (<span class="font-mono">⎋</span>) → "Add to Home Screen"</strong> for a full-screen offline iOS app icon.
+              In Safari or Chrome, tap <strong>Share (<span class="font-mono">⎋</span>) → "Add to Home Screen"</strong> for a full-screen offline iOS app icon, or save the standalone file to Files.
             </p>
           </div>
           <div class="space-y-1.5">
             <button type="button" onclick="showToast('On iPhone/iPad: Tap Share (⎋) then select Add to Home Screen!')" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px]">
               Show iOS Home Screen Steps
             </button>
-            <button type="button" onclick="downloadMobileBuilderBundle('ios')" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
-              Download iOS Xcode Config
+            <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              Download Standalone Offline File
             </button>
           </div>
         </div>
       </div>
 
-      <div class="flex justify-end pt-2 border-t">
-        <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="bg-slate-200 hover:bg-slate-300 text-slate-800 px-5 py-2 rounded-lg text-xs font-bold">Close</button>
-      </div>
+      <button type="button" onclick="document.getElementById('iosInstallModal').classList.add('hidden')" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-800 py-2 rounded-lg text-xs font-bold">
+        Close
+      </button>
     </div>
   </div>
 
   <script>
     // =========================================================================
-    // 1. BACKEND ENDPOINTS, DYNAMIC PWA MANIFEST & FIREBASE OFFLINE INIT
+    // 1. BACKEND ENDPOINTS, FIREBASE INIT & STANDALONE MULTI-PLATFORM INSTALLER
     // =========================================================================
     const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyWPKYiyyAkvPrRq-kfRhD5ddLqbpppdx7MGXrASN04anmM-nB0TTZS9MKqnqszRBVmkw/exec";
 
@@ -803,95 +803,83 @@
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     }
 
-    function downloadStandaloneAppHtml() {
+    function getSerializedStandaloneHtml() {
       const cloneDoc = document.documentElement.cloneNode(true);
       const modalEl = cloneDoc.querySelector("#iosInstallModal");
       if (modalEl) modalEl.classList.add("hidden");
-      const fullHtml = "<!DOCTYPE html>\n" + cloneDoc.outerHTML;
-      downloadTextFile("MarkBook.html", fullHtml, "text/html;charset=utf-8");
-      showToast("Downloaded MarkBook.html! Place it in the same folder as MarkBook_Setup.sed to build MarkBook_Setup.exe.");
+      const toastEl = cloneDoc.querySelector("#toastBanner");
+      if (toastEl) toastEl.classList.add("hidden");
+      return "<!DOCTYPE html>\n" + cloneDoc.outerHTML;
     }
 
-    function downloadWindowsExeInstallerKit() {
-      const sedContent = [
-        "[Version]",
-        "Class=IEXPRESS",
-        "SEDVersion=3",
-        "[Options]",
-        "PackagePurpose=InstallApp",
-        "ShowInstallProgramWindow=0",
-        "HideExtractAnimation=0",
-        "UseLongFileName=1",
-        "InsideCompressed=0",
-        "CAB_FixedSize=0",
-        "CAB_ResvCodeSigning=0",
-        "RebootMode=N",
-        "InstallPrompt=Install MarkBook Offline Desktop App on this computer?",
-        "DisplayLicense=",
-        "FinishMessage=MarkBook has been installed! Launch it anytime from your Desktop or Start Menu.",
-        "TargetName=MarkBook_Setup.exe",
-        "FriendlyName=MarkBook Offline Installer",
-        "AppLaunched=powershell.exe -NoProfile -ExecutionPolicy Bypass -File install_markbook.ps1",
-        "PostInstallCmd=<None>",
-        "AdminQuietInstCmd=",
-        "UserQuietInstCmd=",
-        "SourceFiles=SourceFiles",
-        "[Strings]",
-        "FILE0=\"MarkBook.html\"",
-        "FILE1=\"install_markbook.ps1\"",
-        "[SourceFiles]",
-        "SourceFiles0=.\\",
-        "[SourceFiles0]",
-        "%FILE0%=",
-        "%FILE1%="
-      ].join("\r\n");
-
-      const psInstaller = [
-        "$installDir = Join-Path $env:LOCALAPPDATA 'MarkBook'",
-        "New-Item -ItemType Directory -Force -Path $installDir | Out-Null",
-        "Copy-Item -Force '.\\MarkBook.html' (Join-Path $installDir 'MarkBook.html')",
-        "$targetHtml = Join-Path $installDir 'MarkBook.html'",
-        "$edgePath = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'",
-        "$chromePath = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'",
-        "$browser = if (Test-Path $edgePath) { $edgePath } elseif (Test-Path $chromePath) { $chromePath } else { $targetHtml }",
-        "$appArgs = if ($browser -ne $targetHtml) { \"--app=`\"file:///$($targetHtml -replace '\\\\','/')`\"\" } else { \"\" }",
-        "$wsh = New-Object -ComObject WScript.Shell",
-        "$desktopLnk = $wsh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'MarkBook.lnk'))",
-        "$desktopLnk.TargetPath = $browser",
-        "$desktopLnk.Arguments = $appArgs",
-        "$desktopLnk.WorkingDirectory = $installDir",
-        "$desktopLnk.Description = 'MarkBook Offline OMR Studio'",
-        "$desktopLnk.Save()",
-        "$startMenuDir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'",
-        "$startLnk = $wsh.CreateShortcut((Join-Path $startMenuDir 'MarkBook.lnk'))",
-        "$startLnk.TargetPath = $browser",
-        "$startLnk.Arguments = $appArgs",
-        "$startLnk.WorkingDirectory = $installDir",
-        "$startLnk.Save()",
-        "Start-Process $browser -ArgumentList $appArgs"
-      ].join("\r\n");
-
-      downloadTextFile("MarkBook_Setup.sed", sedContent, "text/plain;charset=utf-8");
-      setTimeout(() => {
-        downloadTextFile("install_markbook.ps1", psInstaller, "text/plain;charset=utf-8");
-      }, 300);
-      showToast("Downloaded MarkBook_Setup.sed & install_markbook.ps1! Save MarkBook.html in the same folder and run: iexpress /N MarkBook_Setup.sed to create MarkBook_Setup.exe.");
+    function utf8ToBase64(str) {
+      const bytes = new TextEncoder().encode(str);
+      let binary = "";
+      for (let i = 0; i < bytes.length; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      return btoa(binary);
     }
 
-    function downloadMobileBuilderBundle(platform) {
-      const config = {
-        appId: "com.markbook.omr",
-        appName: "MarkBook",
-        webDir: "www",
-        bundledWebRuntime: false,
-        platform: platform,
-        buildInstructions: platform === "android"
-          ? "1. Place MarkBook.html as www/index.html | 2. Run: npx cap init MarkBook com.markbook.omr && npx cap add android && npx cap copy && cd android && ./gradlew assembleDebug"
-          : "1. Place MarkBook.html as www/index.html | 2. Run: npx cap init MarkBook com.markbook.omr && npx cap add ios && npx cap copy && npx cap open ios"
-      };
-      const filename = platform === "android" ? "MarkBook_Android_APK_Config.json" : "MarkBook_iOS_Xcode_Config.json";
-      downloadTextFile(filename, JSON.stringify(config, null, 2), "application/json;charset=utf-8");
-      showToast(`Downloaded ${filename}!`);
+    function downloadStandaloneAppHtml() {
+      const fullHtml = getSerializedStandaloneHtml();
+      downloadTextFile("MarkBook_Standalone.html", fullHtml, "text/html;charset=utf-8");
+      showToast("Downloaded MarkBook_Standalone.html! Open it offline on Windows, Android, or iOS.");
+    }
+
+    function downloadStandaloneWindowsInstaller() {
+      const fullHtml = getSerializedStandaloneHtml();
+      const base64Html = utf8ToBase64(fullHtml);
+      const wrappedB64 = base64Html.match(/.{1,76}/g).join("\r\n");
+
+      const singleFileInstaller = [
+        "@echo off",
+        "title MarkBook Standalone Windows Installer",
+        "color 1E",
+        "echo ============================================================================",
+        "echo   MARKBOOK - OFFLINE OMR SCANNER ^& ITEM ANALYSIS STUDIO (WINDOWS INSTALLER)",
+        "echo ============================================================================",
+        "echo.",
+        "echo Installing standalone MarkBook desktop app to your Windows profile...",
+        "powershell -NoProfile -ExecutionPolicy Bypass -Command ^",
+        "  \"$raw = Get-Content -LiteralPath '%~f0' -Raw; ^",
+        "   $marker = '::MARKBOOK_PAYLOAD_START::'; ^",
+        "   $idx = $raw.IndexOf($marker); ^",
+        "   if ($idx -lt 0) { Write-Error 'Payload missing'; exit 1 }; ^",
+        "   $b64 = ($raw.Substring($idx + $marker.Length) -replace '\\s+', ''); ^",
+        "   $bytes = [Convert]::FromBase64String($b64); ^",
+        "   $installDir = Join-Path $env:LOCALAPPDATA 'MarkBook'; ^",
+        "   New-Item -ItemType Directory -Force -Path $installDir | Out-Null; ^",
+        "   $targetHtml = Join-Path $installDir 'MarkBook.html'; ^",
+        "   [IO.File]::WriteAllBytes($targetHtml, $bytes); ^",
+        "   $edge64 = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe'; ^",
+        "   $edge32 = 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe'; ^",
+        "   $chrome64 = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'; ^",
+        "   $chrome32 = 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe'; ^",
+        "   $browser = if (Test-Path $edge64) { $edge64 } elseif (Test-Path $edge32) { $edge32 } elseif (Test-Path $chrome64) { $chrome64 } elseif (Test-Path $chrome32) { $chrome32 } else { $targetHtml }; ^",
+        "   $appArgs = if ($browser -ne $targetHtml) { '--app=\"file:///' + ($targetHtml -replace '\\\\','/') + '\"' } else { '' }; ^",
+        "   $wsh = New-Object -ComObject WScript.Shell; ^",
+        "   $desktopLnk = $wsh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'MarkBook.lnk')); ^",
+        "   $desktopLnk.TargetPath = $browser; ^",
+        "   $desktopLnk.Arguments = $appArgs; ^",
+        "   $desktopLnk.WorkingDirectory = $installDir; ^",
+        "   $desktopLnk.Description = 'MarkBook Offline OMR Scanner & Item Analysis Studio'; ^",
+        "   $desktopLnk.Save(); ^",
+        "   $startMenuDir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs'; ^",
+        "   $startLnk = $wsh.CreateShortcut((Join-Path $startMenuDir 'MarkBook.lnk')); ^",
+        "   $startLnk.TargetPath = $browser; ^",
+        "   $startLnk.Arguments = $appArgs; ^",
+        "   $startLnk.WorkingDirectory = $installDir; ^",
+        "   $startLnk.Save(); ^",
+        "   Write-Host 'Installation complete! Launching MarkBook...' -ForegroundColor Green; ^",
+        "   Start-Process $browser -ArgumentList $appArgs\"",
+        "exit /b 0",
+        "::MARKBOOK_PAYLOAD_START::",
+        wrappedB64
+      ].join("\r\n");
+
+      downloadTextFile("MarkBook_Windows_Installer.cmd", singleFileInstaller, "application/cmd;charset=utf-8");
+      showToast("Downloaded MarkBook_Windows_Installer.cmd! Double-click it on Windows to install the standalone app.");
     }
 
     let toastTimer = null;
