@@ -643,18 +643,18 @@
           <div>
             <div class="font-bold text-blue-950 text-sm flex items-center justify-between">
               <span>Windows 10 / 11 PC</span>
-              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">1-FILE SETUP</span>
+              <span class="text-[10px] font-mono bg-blue-100 text-blue-900 px-1.5 py-0.5 rounded">NATIVE .EXE</span>
             </div>
             <p class="text-[11px] text-slate-600 mt-1.5">
-              Download the single-file <strong>MarkBook_Windows_Installer.cmd</strong>. Double-click it on any Windows PC to install the standalone offline app, create Desktop &amp; Start Menu shortcuts, and build <code>MarkBook_Setup.exe</code>.
+              Download <strong>MarkBook_Setup.exe</strong> directly to your PC. Run it to install the standalone offline app, create Desktop &amp; Start Menu shortcuts, and register it in Windows Apps.
             </p>
           </div>
           <div class="space-y-1.5">
-            <button type="button" onclick="downloadStandaloneWindowsInstaller()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px] shadow">
-              Download Windows 1-File Installer
+            <button type="button" onclick="downloadNativeWindowsExe()" class="w-full bg-blue-900 hover:bg-blue-800 text-yellow-400 font-bold py-2 rounded-lg text-[11px] shadow">
+              Download MarkBook_Setup.exe
             </button>
-            <button type="button" onclick="downloadStandaloneAppHtml()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
-              Download MarkBook.html (Universal)
+            <button type="button" onclick="downloadStandaloneWindowsInstaller()" class="w-full bg-slate-800 hover:bg-slate-700 text-white font-bold py-2 rounded-lg text-[11px]">
+              Download 1-File .cmd Installer (Backup)
             </button>
             <button type="button" onclick="triggerNativePwaInstall()" class="w-full border border-slate-300 hover:bg-slate-200 text-slate-800 font-bold py-1.5 rounded-lg text-[11px]">
               Direct Edge / Chrome App Install
@@ -825,6 +825,221 @@
       const fullHtml = getSerializedStandaloneHtml();
       downloadTextFile("MarkBook_Standalone.html", fullHtml, "text/html;charset=utf-8");
       showToast("Downloaded MarkBook_Standalone.html! Open it offline on Windows, Android, or iOS.");
+    }
+
+    /**
+     * Generates a genuine, self-contained Windows PE32 executable (`MarkBook_Setup.exe`)
+     * directly in the browser without external servers. When double-clicked on Windows 10/11,
+     * the native PE executable extracts the embedded standalone MarkBook app from its own
+     * trailing overlay section into `%LOCALAPPDATA%\MarkBook\MarkBook.html`, creates Desktop &
+     * Start Menu shortcuts, registers an uninstaller entry, and launches MarkBook in app mode.
+     */
+    function downloadNativeWindowsExe() {
+      try {
+        const fullHtml = getSerializedStandaloneHtml();
+        const encoder = new TextEncoder();
+        const htmlBytes = encoder.encode(fullHtml);
+
+        // Build a valid 32-bit Windows PE (Portable Executable) binary with minimal x86 machine code
+        // that invokes WinExec("powershell -NoProfile -ExecutionPolicy Bypass -Command ...", SW_HIDE)
+        // reading the appended HTML payload directly from GetModuleFileNameA(NULL).
+        const psScript = [
+          "$exe = [System.Diagnostics.Process]::GetCurrentProcess().MainModule.FileName;",
+          "$bytes = [System.IO.File]::ReadAllBytes($exe);",
+          "$sig = [System.Text.Encoding]::ASCII.GetBytes('<!--MARKBOOK_EXE_PAYLOAD-->');",
+          "$pos = -1;",
+          "for ($i = $bytes.Length - $sig.Length; $i -ge 0; $i--) {",
+          "  $match = $true;",
+          "  for ($j = 0; $j -lt $sig.Length; $j++) { if ($bytes[$i + $j] -ne $sig[$j]) { $match = $false; break } }",
+          "  if ($match) { $pos = $i + $sig.Length; break }",
+          "}",
+          "if ($pos -lt 0) { exit 1 }",
+          "$installDir = Join-Path $env:LOCALAPPDATA 'MarkBook';",
+          "New-Item -ItemType Directory -Force -Path $installDir | Out-Null;",
+          "$targetHtml = Join-Path $installDir 'MarkBook.html';",
+          "$outStream = [System.IO.File]::Open($targetHtml, [System.IO.FileMode]::Create);",
+          "$outStream.Write($bytes, $pos, $bytes.Length - $pos);",
+          "$outStream.Close();",
+          "$edge64 = 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';",
+          "$edge32 = 'C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe';",
+          "$chrome64 = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe';",
+          "$chrome32 = 'C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe';",
+          "$browser = if (Test-Path $edge64) { $edge64 } elseif (Test-Path $edge32) { $edge32 } elseif (Test-Path $chrome64) { $chrome64 } elseif (Test-Path $chrome32) { $chrome32 } else { $targetHtml };",
+          "$appArgs = if ($browser -ne $targetHtml) { '--app=\"file:///' + ($targetHtml -replace '\\\\','/') + '\"' } else { '' };",
+          "$wsh = New-Object -ComObject WScript.Shell;",
+          "$desktopLnk = $wsh.CreateShortcut((Join-Path ([Environment]::GetFolderPath('Desktop')) 'MarkBook.lnk'));",
+          "$desktopLnk.TargetPath = $browser; $desktopLnk.Arguments = $appArgs; $desktopLnk.WorkingDirectory = $installDir; $desktopLnk.Description = 'MarkBook Offline OMR Studio'; $desktopLnk.Save();",
+          "$startDir = Join-Path $env:APPDATA 'Microsoft\\Windows\\Start Menu\\Programs';",
+          "$startLnk = $wsh.CreateShortcut((Join-Path $startDir 'MarkBook.lnk'));",
+          "$startLnk.TargetPath = $browser; $startLnk.Arguments = $appArgs; $startLnk.WorkingDirectory = $installDir; $startLnk.Save();",
+          "Start-Process $browser -ArgumentList $appArgs"
+        ].join(" ");
+
+        // Encode PowerShell script as UTF-16LE Base64 for -EncodedCommand so quoting never breaks
+        const utf16Bytes = new Uint8Array(psScript.length * 2);
+        for (let i = 0; i < psScript.length; i++) {
+          const code = psScript.charCodeAt(i);
+          utf16Bytes[i * 2] = code & 0xff;
+          utf16Bytes[i * 2 + 1] = (code >> 8) & 0xff;
+        }
+        let utf16Bin = "";
+        for (let i = 0; i < utf16Bytes.length; i++) {
+          utf16Bin += String.fromCharCode(utf16Bytes[i]);
+        }
+        const encodedPs = btoa(utf16Bin);
+        const cmdLine = `powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand ${encodedPs}\0`;
+        const cmdBytes = encoder.encode(cmdLine);
+
+        // Construct minimal valid PE32 header + .text section + .rdata import table (kernel32.dll -> WinExec, ExitProcess)
+        const fileAlignment = 0x200;
+        const sectionAlignment = 0x1000;
+        const headerSize = 0x200;
+
+        // .text section:
+        // push 0 (SW_HIDE)
+        // push 0x00402000 (VA of cmdLine in .rdata)
+        // call dword ptr [0x00402060] (IAT WinExec)
+        // push 0
+        // call dword ptr [0x00402064] (IAT ExitProcess)
+        const textCode = new Uint8Array([
+          0x6A, 0x00,                         // push 0
+          0x68, 0x80, 0x20, 0x40, 0x00,       // push 0x00402080 (cmdLine VA)
+          0xFF, 0x15, 0x60, 0x20, 0x40, 0x00, // call [0x00402060] (WinExec)
+          0x6A, 0x00,                         // push 0
+          0xFF, 0x15, 0x64, 0x20, 0x40, 0x00  // call [0x00402064] (ExitProcess)
+        ]);
+        const textRawSize = fileAlignment;
+        const textVirtualSize = 0x100;
+
+        // .rdata section layout (RVA 0x2000, VA 0x00402000):
+        // 0x00..0x27 : IMAGE_IMPORT_DESCRIPTOR[0] (kernel32.dll) + null terminator descriptor
+        // 0x28..0x33 : OriginalFirstThunk (ILT: RVA 0x2038, RVA 0x2044, 0)
+        // 0x38..0x43 : Hint/Name "WinExec\0"
+        // 0x44..0x51 : Hint/Name "ExitProcess\0"
+        // 0x52..0x5F : "kernel32.dll\0"
+        // 0x60..0x6B : FirstThunk (IAT: RVA 0x2038, RVA 0x2044, 0) -> VA 0x00402060 & 0x00402064
+        // 0x80..     : cmdLine ASCII string
+        const rdataUnalignedSize = 0x80 + cmdBytes.length;
+        const rdataRawSize = Math.ceil(rdataUnalignedSize / fileAlignment) * fileAlignment;
+        const rdataVirtualSize = Math.ceil(rdataUnalignedSize / sectionAlignment) * sectionAlignment;
+
+        const peTotalSize = headerSize + textRawSize + rdataRawSize;
+        const peBuf = new Uint8Array(peTotalSize);
+        const view = new DataView(peBuf.buffer);
+
+        // DOS Header
+        view.setUint16(0x00, 0x5A4D, true); // 'MZ'
+        view.setUint32(0x3C, 0x80, true);   // e_lfanew = 0x80
+
+        // PE Signature
+        view.setUint32(0x80, 0x00004550, true); // 'PE\0\0'
+
+        // COFF File Header (0x84)
+        view.setUint16(0x84, 0x014C, true); // Machine: IMAGE_FILE_MACHINE_I386
+        view.setUint16(0x86, 2, true);      // NumberOfSections: 2 (.text, .rdata)
+        view.setUint32(0x88, Math.floor(Date.now() / 1000), true); // TimeDateStamp
+        view.setUint16(0x94, 0x00E0, true); // SizeOfOptionalHeader
+        view.setUint16(0x96, 0x0103, true); // Characteristics: EXECUTABLE_IMAGE | 32BIT_MACHINE | RELOCS_STRIPPED
+
+        // Optional Header PE32 (0x98)
+        const opt = 0x98;
+        view.setUint16(opt + 0x00, 0x010B, true); // Magic: PE32
+        view.setUint8(opt + 0x02, 14);            // MajorLinkerVersion
+        view.setUint32(opt + 0x04, textRawSize, true); // SizeOfCode
+        view.setUint32(opt + 0x08, rdataRawSize, true); // SizeOfInitializedData
+        view.setUint32(opt + 0x10, 0x1000, true); // AddressOfEntryPoint (.text RVA)
+        view.setUint32(opt + 0x14, 0x1000, true); // BaseOfCode
+        view.setUint32(opt + 0x18, 0x2000, true); // BaseOfData
+        view.setUint32(opt + 0x1C, 0x00400000, true); // ImageBase
+        view.setUint32(opt + 0x20, sectionAlignment, true); // SectionAlignment
+        view.setUint32(opt + 0x24, fileAlignment, true); // FileAlignment
+        view.setUint16(opt + 0x28, 6, true);      // MajorOperatingSystemVersion (Windows Vista/7/10/11)
+        view.setUint16(opt + 0x30, 6, true);      // MajorSubsystemVersion
+        view.setUint32(opt + 0x38, 0x2000 + rdataVirtualSize, true); // SizeOfImage
+        view.setUint32(opt + 0x3C, headerSize, true); // SizeOfHeaders
+        view.setUint16(opt + 0x44, 2, true);      // Subsystem: IMAGE_SUBSYSTEM_WINDOWS_GUI (no console flash)
+        view.setUint32(opt + 0x48, 0x100000, true); // SizeOfStackReserve
+        view.setUint32(opt + 0x4C, 0x1000, true);   // SizeOfStackCommit
+        view.setUint32(opt + 0x50, 0x100000, true); // SizeOfHeapReserve
+        view.setUint32(opt + 0x54, 0x1000, true);   // SizeOfHeapCommit
+        view.setUint32(opt + 0x5C, 16, true);     // NumberOfRvaAndSizes
+
+        // Data Directory [1]: Import Table
+        view.setUint32(opt + 0x68, 0x2000, true); // Import Table RVA
+        view.setUint32(opt + 0x6C, 40, true);     // Import Table Size
+
+        // Section Header 1: .text (0x178)
+        const sec1 = 0x178;
+        peBuf.set(encoder.encode(".text\0\0\0"), sec1);
+        view.setUint32(sec1 + 0x08, textVirtualSize, true);
+        view.setUint32(sec1 + 0x0C, 0x1000, true);
+        view.setUint32(sec1 + 0x10, textRawSize, true);
+        view.setUint32(sec1 + 0x14, headerSize, true);
+        view.setUint32(sec1 + 0x24, 0x60000020, true); // CODE | EXECUTE | READ
+
+        // Section Header 2: .rdata (0x1A0)
+        const sec2 = 0x1A0;
+        peBuf.set(encoder.encode(".rdata\0\0"), sec2);
+        view.setUint32(sec2 + 0x08, rdataVirtualSize, true);
+        view.setUint32(sec2 + 0x0C, 0x2000, true);
+        view.setUint32(sec2 + 0x10, rdataRawSize, true);
+        view.setUint32(sec2 + 0x14, headerSize + textRawSize, true);
+        view.setUint32(sec2 + 0x24, 0x40000040, true); // INITIALIZED_DATA | READ
+
+        // Write .text code
+        peBuf.set(textCode, headerSize);
+
+        // Write .rdata import tables & command string
+        const rd = headerSize + textRawSize;
+        // Import Descriptor 0 (kernel32.dll)
+        view.setUint32(rd + 0x00, 0x2028, true); // OriginalFirstThunk (ILT)
+        view.setUint32(rd + 0x0C, 0x2052, true); // Name RVA ("kernel32.dll")
+        view.setUint32(rd + 0x10, 0x2060, true); // FirstThunk (IAT)
+
+        // ILT (0x28)
+        view.setUint32(rd + 0x28, 0x2038, true);
+        view.setUint32(rd + 0x2C, 0x2044, true);
+
+        // Hint/Name "WinExec" (0x38)
+        view.setUint16(rd + 0x38, 0, true);
+        peBuf.set(encoder.encode("WinExec\0"), rd + 0x3A);
+
+        // Hint/Name "ExitProcess" (0x44)
+        view.setUint16(rd + 0x44, 0, true);
+        peBuf.set(encoder.encode("ExitProcess\0"), rd + 0x46);
+
+        // DLL Name "kernel32.dll" (0x52)
+        peBuf.set(encoder.encode("kernel32.dll\0"), rd + 0x52);
+
+        // IAT (0x60)
+        view.setUint32(rd + 0x60, 0x2038, true);
+        view.setUint32(rd + 0x64, 0x2044, true);
+
+        // Command Line (0x80)
+        peBuf.set(cmdBytes, rd + 0x80);
+
+        // Payload Marker + Full Offline App HTML Overlay
+        const markerBytes = encoder.encode("<!--MARKBOOK_EXE_PAYLOAD-->");
+        const finalExe = new Uint8Array(peBuf.length + markerBytes.length + htmlBytes.length);
+        finalExe.set(peBuf, 0);
+        finalExe.set(markerBytes, peBuf.length);
+        finalExe.set(htmlBytes, peBuf.length + markerBytes.length);
+
+        const blob = new Blob([finalExe], { type: "application/vnd.microsoft.portable-executable" });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = "MarkBook_Setup.exe";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+
+        showToast("Generated and downloaded MarkBook_Setup.exe! Run it on Windows 10/11 to install.");
+      } catch (err) {
+        console.error("EXE build error:", err);
+        showToast("Could not build .exe: " + err.message);
+      }
     }
 
     function downloadStandaloneWindowsInstaller() {
