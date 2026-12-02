@@ -1174,12 +1174,12 @@
 
     function startAutoSyncHeartbeat() {
       if (autoSyncTimerId) clearInterval(autoSyncTimerId);
-      // Two-way auto-sync every 30 seconds (syncs two devices well within 1 minute)
+      // Two-way auto-sync every 20 seconds when connected to internet
       autoSyncTimerId = setInterval(() => {
         if (!activeTeacherProfile || activeTeacherProfile.isDemo || !navigator.onLine) return;
         flushOfflineSyncQueue(false);
         pullCloudWorkspace();
-      }, 30000);
+      }, 20000);
     }
 
     document.addEventListener("visibilitychange", () => {
@@ -1496,12 +1496,15 @@
       if (!activeTeacherProfile.isDemo) {
         startAutoSyncHeartbeat();
         if (navigator.onLine) {
-          if (db) {
-            await ensureCloudAuthSession();
-            startLiveCloudSync();
-          }
-          await flushOfflineSyncQueue(false);
-          await pullCloudWorkspace();
+          // Immediately sync in background so both Windows and Android browsers stay aligned
+          (async () => {
+            if (db) {
+              await ensureCloudAuthSession();
+              startLiveCloudSync();
+            }
+            await flushOfflineSyncQueue(false);
+            await pullCloudWorkspace();
+          })();
         }
       }
     }
@@ -1835,9 +1838,10 @@
       await ensureCloudAuthSession();
       const outbox = readLocal("OUTBOX", []);
       if (!outbox.length) {
+        await pushFullWorkspaceSnapshotToSheets();
         if (manualClick) await pullCloudWorkspace();
         updateNetworkAndQueueUI();
-        if (manualClick) showToast("All device records are synced with Cloud and Google Sheets!");
+        if (manualClick) showToast("All device records are synced across Windows, Android & iOS!");
         return;
       }
 
@@ -1851,18 +1855,6 @@
               ...task.exam,
               updatedAt: firebase.firestore.FieldValue.serverTimestamp()
             });
-            fetch(GAS_WEB_APP_URL, {
-              method: "POST",
-              body: JSON.stringify({
-                action: "save_exam_key",
-                examId: task.exam.examId,
-                section: task.exam.section,
-                examTitle: task.exam.examTitle,
-                testType: task.exam.testType === "TF" ? "True or False" : `MCQ (${task.exam.choiceCount} Choices)`,
-                examParts: task.exam.examParts || [],
-                answerKey: task.exam.answerKey
-              })
-            }).catch(() => {});
           } else if (task.type === "SAVE_ROSTER") {
             await db.doc(`${scope}/rosters/${task.secId}`).set({
               section: task.section,
@@ -1887,11 +1879,15 @@
           } else if (task.type === "SYNC_SHEET_ROSTER") {
             await fetch(GAS_WEB_APP_URL, {
               method: "POST",
+              redirect: "follow",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
               body: JSON.stringify({ action: "sync_roster", students: task.students })
             });
           } else if (task.type === "EXPORT_SHEET_EXAM") {
             await fetch(GAS_WEB_APP_URL, {
               method: "POST",
+              redirect: "follow",
+              headers: { "Content-Type": "text/plain;charset=utf-8" },
               body: JSON.stringify(task.payload)
             });
           }
@@ -1901,17 +1897,54 @@
         }
       }
 
+      // Always mirror full workspace snapshot to Google Sheets so any browser (Windows/Android/iOS) receives updates
+      await pushFullWorkspaceSnapshotToSheets();
+
       writeLocal("OUTBOX", remaining);
       updateNetworkAndQueueUI();
       renderResultsTable();
       if (manualClick && remaining.length === 0) {
-        showToast("Sync complete! All offline scans, rosters, and exams are updated in Cloud and Google Sheets.");
+        showToast("Sync complete! All offline scans, rosters, and exams are updated across your devices.");
+      }
+    }
+
+    async function pushFullWorkspaceSnapshotToSheets() {
+      if (!navigator.onLine || !activeTeacherProfile || activeTeacherProfile.isDemo) return;
+      try {
+        const teacherScope = activeTeacherProfile.scopeId || activeTeacherProfile.uid;
+        const sections = getAllSectionsList();
+        const students = Object.values(readLocal("ROSTERS", {})).flat();
+        const exams = Object.values(readLocal("EXAMS", {}));
+        const allScansObj = readLocal("SCANS", {});
+        const scans = [];
+        Object.keys(allScansObj).forEach((exId) => {
+          Object.values(allScansObj[exId] || {}).forEach((rec) => {
+            scans.push({ ...rec, examId: exId });
+          });
+        });
+
+        await fetch(GAS_WEB_APP_URL, {
+          method: "POST",
+          redirect: "follow",
+          headers: { "Content-Type": "text/plain;charset=utf-8" },
+          body: JSON.stringify({
+            action: "sync_workspace_snapshot",
+            teacherScope,
+            sections,
+            students,
+            exams,
+            scans
+          })
+        });
+      } catch (err) {
+        console.warn("Snapshot push note:", err.message);
       }
     }
 
     async function pullCloudWorkspace() {
       if (!navigator.onLine || !activeTeacherProfile || activeTeacherProfile.isDemo) return;
       let pulledAny = false;
+      const teacherScope = activeTeacherProfile.scopeId || activeTeacherProfile.uid;
 
       // 1) Primary Cloud Pull via Firestore
       if (db) {
@@ -1948,15 +1981,22 @@
         }
       }
 
-      // 2) Secondary Cross-Device Pull via Google Sheets Backend (guarantees sync on standalone/mobile files)
+      // 2) Cross-Device Pull via Google Sheets Backend (CORS-safe GET with teacherScope)
       try {
-        const res = await fetch(`${GAS_WEB_APP_URL}?action=get_workspace&t=${Date.now()}`);
+        const res = await fetch(
+          `${GAS_WEB_APP_URL}?action=get_workspace&scope=${encodeURIComponent(teacherScope)}&t=${Date.now()}`,
+          { method: "GET", redirect: "follow" }
+        );
         if (res.ok) {
           const cloudData = await res.json();
           if (cloudData && cloudData.status === "success") {
+            const sectionsSet = new Set(readLocal("SECTIONS", []));
+            if (Array.isArray(cloudData.sections)) {
+              cloudData.sections.forEach((s) => { if (s) sectionsSet.add(s); });
+            }
+
             if (Array.isArray(cloudData.exams) && cloudData.exams.length) {
               const localExams = readLocal("EXAMS", {});
-              const sectionsSet = new Set(readLocal("SECTIONS", []));
               cloudData.exams.forEach((ex) => {
                 if (ex.examId) {
                   localExams[ex.examId] = { ...localExams[ex.examId], ...ex };
@@ -1964,11 +2004,10 @@
                 }
               });
               writeLocal("EXAMS", localExams);
-              writeLocal("SECTIONS", Array.from(sectionsSet));
             }
+
             if (Array.isArray(cloudData.students) && cloudData.students.length) {
               const localRosters = readLocal("ROSTERS", {});
-              const sectionsSet = new Set(readLocal("SECTIONS", []));
               const grouped = {};
               cloudData.students.forEach((s) => {
                 if (!s.section || !s.rollNumber) return;
@@ -1981,8 +2020,19 @@
                 localRosters[secId] = grouped[secId];
               });
               writeLocal("ROSTERS", localRosters);
-              writeLocal("SECTIONS", Array.from(sectionsSet));
             }
+
+            if (Array.isArray(cloudData.scans) && cloudData.scans.length) {
+              const allScans = readLocal("SCANS", {});
+              cloudData.scans.forEach((sc) => {
+                if (!sc.examId || !sc.rollNumber) return;
+                allScans[sc.examId] = allScans[sc.examId] || {};
+                allScans[sc.examId][sc.rollNumber] = { ...sc, synced: true };
+              });
+              writeLocal("SCANS", allScans);
+            }
+
+            writeLocal("SECTIONS", Array.from(sectionsSet));
             pulledAny = true;
           }
         }
