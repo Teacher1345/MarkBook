@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>MarkBook</title>
 
   <!-- PWA Manifest & Cross-Platform Install Meta Tags -->
@@ -31,6 +31,8 @@
   </script>
   <!-- OpenCV.js -->
   <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="onOpenCvReady();"></script>
+  <!-- html2pdf.js for Direct PDF Download with Preserved Scanning Markings -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
   <!-- SheetJS for Native Excel (.xlsx) Export -->
   <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
   <!-- Firebase SDKs (App, Auth, Firestore) -->
@@ -41,6 +43,11 @@
   <style>
     @page { size: A4 portrait; margin: 5mm; }
     @media print {
+      * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        color-adjust: exact !important;
+      }
       html, body {
         width: 210mm !important;
         height: 297mm !important;
@@ -75,6 +82,8 @@
       min-height: 297mm;
       padding: 6mm;
       box-sizing: border-box;
+      -webkit-print-color-adjust: exact;
+      print-color-adjust: exact;
     }
     .omr-bubble {
       border: 1.4px solid #1e3a8a; border-radius: 50%;
@@ -87,22 +96,49 @@
       display: inline-flex; align-items: center; justify-content: center;
       font-weight: 700; color: #0f172a;
     }
-    .anchor-box { width: 22px; height: 22px; background: #000; flex-shrink: 0; position: relative; }
-    .anchor-box::after {
-      content: ""; position: absolute; inset: 4px; border: 2px solid #fff;
+    /* Border-based solid anchors survive PDF/Print even when Background Graphics is off */
+    .anchor-box {
+      width: 22px; height: 22px;
+      background: #000 !important;
+      border: 6px solid #000 !important;
+      box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 11px #000 !important;
+      flex-shrink: 0; position: relative; box-sizing: border-box;
     }
-    .anchor-box.top-right-key::before {
-      content: ""; position: absolute; inset: 7px; background: #fff;
+    .anchor-box.top-right-key {
+      box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 5px #000, inset 0 0 0 11px #fff !important;
     }
     .timing-tick {
-      width: 6px; height: 6px; background: #000; flex-shrink: 0; display: inline-block;
+      width: 7px; height: 7px;
+      background: #000 !important;
+      border: 3.5px solid #000 !important;
+      flex-shrink: 0; display: inline-block; box-sizing: border-box;
     }
     .sub-anchor {
-      width: 8px; height: 8px; background: #000; flex-shrink: 0; display: inline-block;
+      width: 9px; height: 9px;
+      background: #000 !important;
+      border: 4.5px solid #000 !important;
+      flex-shrink: 0; display: inline-block; box-sizing: border-box;
+    }
+    html, body {
+      max-width: 100vw;
+      overflow-x: hidden;
+      min-height: 100dvh;
+    }
+    body {
+      padding-left: env(safe-area-inset-left);
+      padding-right: env(safe-area-inset-right);
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+    #omrPreviewViewport {
+      width: 100%;
+      overflow: hidden;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
     }
   </style>
 </head>
-<body class="bg-slate-100 text-slate-800 font-sans">
+<body class="bg-slate-100 text-slate-800 font-sans min-h-screen flex flex-col">
 
   <!-- Toast Notification Banner (Replaces alert) -->
   <div id="toastBanner" class="hidden fixed bottom-5 right-5 z-[60] max-w-sm bg-blue-950 text-yellow-300 border-l-4 border-yellow-400 px-4 py-3 rounded-xl shadow-2xl text-xs font-semibold transition-all"></div>
@@ -198,29 +234,29 @@
   <!-- ===================================================================== -->
   <!-- MAIN APP WORKSPACE (HIDDEN UNTIL USER IS AUTHENTICATED)               -->
   <!-- ===================================================================== -->
-  <div id="appMainShell" class="hidden">
+  <div id="appMainShell" class="hidden w-full max-w-full overflow-x-hidden flex-1 flex flex-col">
 
     <!-- Header -->
-    <header class="bg-blue-950 text-white border-b-4 border-yellow-400 p-4 shadow-md">
-      <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-3">
+    <header class="bg-blue-950 text-white border-b-4 border-yellow-400 px-3 py-3 sm:p-4 shadow-md">
+      <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-2 sm:gap-3">
         <div>
-          <h1 class="text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
-          <p class="text-xs text-blue-200">Signed in as: <span id="headerUserDisplay" class="font-bold text-white">Teacher</span></p>
+          <h1 class="text-lg sm:text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
+          <p class="text-[11px] sm:text-xs text-blue-200">Signed in as: <span id="headerUserDisplay" class="font-bold text-white">Teacher</span></p>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <button type="button" id="installAppBtn" onclick="openInstallCenter()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-xs px-3 py-1.5 rounded-full shadow">
-            + Install App (Desktop / Android / iOS)
+        <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <button type="button" id="installAppBtn" onclick="openInstallCenter()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-[11px] sm:text-xs px-2.5 sm:px-3 py-1.5 rounded-full shadow">
+            + Install App
           </button>
-          <span id="networkBadge" class="text-xs bg-emerald-600 text-white font-semibold px-3 py-1 rounded-full">
+          <span id="networkBadge" class="text-[11px] sm:text-xs bg-emerald-600 text-white font-semibold px-2.5 sm:px-3 py-1 rounded-full">
             Online • Synced
           </span>
-          <button type="button" onclick="flushOfflineSyncQueue(true)" id="syncNowBtn" class="bg-blue-800 hover:bg-blue-700 text-yellow-300 border border-blue-600 text-xs font-semibold px-3 py-1 rounded-full">
+          <button type="button" onclick="flushOfflineSyncQueue(true)" id="syncNowBtn" class="bg-blue-800 hover:bg-blue-700 text-yellow-300 border border-blue-600 text-[11px] sm:text-xs font-semibold px-2.5 sm:px-3 py-1 rounded-full">
             Sync Now (0)
           </button>
-          <span id="cvStatus" class="text-xs bg-amber-500 text-slate-950 font-semibold px-3 py-1 rounded-full">
+          <span id="cvStatus" class="text-[11px] sm:text-xs bg-amber-500 text-slate-950 font-semibold px-2.5 sm:px-3 py-1 rounded-full">
             Loading OpenCV...
           </span>
-          <button type="button" onclick="signOutTeacher()" class="bg-red-800 hover:bg-red-700 text-white text-xs font-bold px-3 py-1 rounded-full">
+          <button type="button" onclick="signOutTeacher()" class="bg-red-800 hover:bg-red-700 text-white text-[11px] sm:text-xs font-bold px-2.5 sm:px-3 py-1 rounded-full">
             Sign Out
           </button>
         </div>
@@ -228,41 +264,41 @@
     </header>
 
     <!-- Active Context Bar with Section Dropdown + Add Section -->
-    <div class="max-w-7xl mx-auto mt-4 px-4">
-      <div class="bg-blue-900 text-white p-3 rounded-xl shadow flex flex-wrap items-center justify-between gap-3">
-        <div class="flex flex-wrap items-center gap-3">
-          <div>
+    <div class="w-full max-w-7xl mx-auto mt-3 sm:mt-4 px-2.5 sm:px-4">
+      <div class="bg-blue-900 text-white p-3 rounded-xl shadow flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:flex lg:flex-wrap items-end gap-2.5 sm:gap-3 w-full lg:w-auto">
+          <div class="w-full sm:w-auto">
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Section</label>
-            <div class="flex items-center gap-1.5">
-              <select id="activeSection" onchange="handleActiveSectionDropdown(this)" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white min-w-[180px]">
+            <div class="flex flex-wrap items-center gap-1.5">
+              <select id="activeSection" onchange="handleActiveSectionDropdown(this)" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-white flex-1 sm:min-w-[170px]">
                 <option value="">-- Select Section --</option>
               </select>
-              <button type="button" onclick="openNewSectionModal()" title="Add New Section or Class" class="bg-blue-800 hover:bg-blue-700 border border-blue-600 text-yellow-300 px-2.5 py-1 rounded text-xs font-bold">
+              <button type="button" onclick="openNewSectionModal()" title="Add New Section or Class" class="bg-blue-800 hover:bg-blue-700 border border-blue-600 text-yellow-300 px-2.5 py-1.5 rounded text-xs font-bold">
                 + Section
               </button>
-              <button type="button" onclick="promptDeleteCurrentSection()" title="Delete Selected Section" class="bg-red-800 hover:bg-red-700 border border-red-600 text-white px-2.5 py-1 rounded text-xs font-bold">
-                Delete Section
+              <button type="button" onclick="promptDeleteCurrentSection()" title="Delete Selected Section" class="bg-red-800 hover:bg-red-700 border border-red-600 text-white px-2.5 py-1.5 rounded text-xs font-bold">
+                Delete
               </button>
             </div>
           </div>
-          <div>
+          <div class="w-full sm:w-auto">
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Active Exam / Quiz Title</label>
-            <input id="examTitle" type="text" value="" placeholder="Enter Exam / Quiz Title" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
+            <input id="examTitle" type="text" value="" placeholder="Enter Exam / Quiz Title" onchange="onContextChange()" class="w-full sm:w-48 bg-blue-950 border border-blue-700 rounded px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-white" />
           </div>
-          <div>
+          <div class="w-full sm:w-auto">
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Exam Date</label>
-            <input id="examDate" type="date" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-white" />
+            <input id="examDate" type="date" onchange="onContextChange()" class="w-full bg-blue-950 border border-blue-700 rounded px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-white" />
           </div>
-          <div>
+          <div class="w-full sm:w-auto">
             <label class="block text-[10px] uppercase text-yellow-300 font-bold">Status</label>
-            <select id="examStatus" onchange="onContextChange()" class="bg-blue-950 border border-blue-700 rounded px-2.5 py-1 text-sm font-semibold text-yellow-300">
+            <select id="examStatus" onchange="onContextChange()" class="w-full bg-blue-950 border border-blue-700 rounded px-2.5 py-1.5 text-xs sm:text-sm font-semibold text-yellow-300">
               <option value="Active">Active</option>
               <option value="Completed">Completed / Done</option>
             </select>
           </div>
         </div>
-        <div class="flex gap-2">
-          <button type="button" onclick="saveExamOfflineFirst()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-3.5 py-1.5 rounded-lg text-xs font-bold shadow">
+        <div class="flex gap-2 w-full lg:w-auto">
+          <button type="button" onclick="saveExamOfflineFirst()" class="w-full lg:w-auto bg-yellow-400 hover:bg-yellow-300 text-blue-950 px-3.5 py-2 rounded-lg text-xs font-bold shadow">
             Save Exam &amp; Key
           </button>
         </div>
@@ -286,17 +322,18 @@
     </div>
 
     <!-- Navigation Tabs (7 Tabs including Item Analysis) -->
-    <nav class="max-w-7xl mx-auto mt-4 px-4 flex flex-wrap gap-1.5">
-      <button type="button" onclick="switchTab('library')" id="btn-library" class="tab-btn bg-blue-900 text-yellow-400 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">1. Saved Exams &amp; Quizzes</button>
-      <button type="button" onclick="switchTab('roster')" id="btn-roster" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">2. Section Roster</button>
-      <button type="button" onclick="switchTab('setup')" id="btn-setup" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">3. Exam &amp; Key</button>
-      <button type="button" onclick="switchTab('sheet')" id="btn-sheet" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">4. A4 OMR Sheet</button>
-      <button type="button" onclick="switchTab('scan')" id="btn-scan" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">5. Camera Scan</button>
-      <button type="button" onclick="switchTab('results')" id="btn-results" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">6. Scores &amp; Export</button>
-      <button type="button" onclick="switchTab('analysis')" id="btn-analysis" class="tab-btn bg-white text-blue-900 px-3.5 py-2 rounded-t-lg font-semibold text-xs sm:text-sm">7. Item Analysis</button>
+    <nav class="w-full max-w-7xl mx-auto mt-3 sm:mt-4 px-2.5 sm:px-4 flex flex-wrap gap-1.5">
+      <button type="button" onclick="switchTab('library')" id="btn-library" class="tab-btn bg-blue-900 text-yellow-400 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">1. Saved Exams &amp; Quizzes</button>
+      <button type="button" onclick="switchTab('roster')" id="btn-roster" class="tab-btn bg-white text-blue-900 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">2. Section Roster</button>
+      <button type="button" onclick="switchTab('setup')" id="btn-setup" class="tab-btn bg-white text-blue-900 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">3. Exam &amp; Key</button>
+      <button type="button" onclick="switchTab('sheet')" id="btn-sheet" class="tab-btn bg-white text-blue-900 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">4. A4 OMR Sheet</button>
+      <button type="button" onclick="switchTab('scan')" id="btn-scan" class="tab-btn bg-white text-blue-900 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">5. Camera Scan</button>
+      <button type="button" onclick="switchTab('results')" id="btn-results" class="tab-btn bg-white text-blue-900 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">6. Scores &amp; Export</button>
+      <button type="button" onclick="switchTab('analysis')" id="btn-analysis" class="tab-btn bg-white text-blue-900 px-3 py-2 rounded-lg sm:rounded-b-none sm:rounded-t-lg font-semibold text-xs sm:text-sm">7. Item Analysis</button>
     </nav>
 
-    <main class="max-w-7xl mx-auto bg-white p-6 rounded-b-xl rounded-tr-xl shadow-md mb-10 mx-4">
+    <div class="w-full max-w-7xl mx-auto px-2.5 sm:px-4 mb-10 flex-1">
+    <main class="w-full bg-white p-3.5 sm:p-6 rounded-xl sm:rounded-tl-none shadow-md">
 
       <!-- TAB 1: SAVED EXAMS & QUIZZES ARCHIVE -->
       <section id="tab-library" class="tab-panel space-y-4">
@@ -343,8 +380,8 @@
           <div class="bg-slate-50 p-4 rounded-xl border space-y-3">
             <div class="flex justify-between items-center">
               <h3 class="text-xs font-bold uppercase text-blue-900">Add Individual Learner</h3>
-              <button type="button" onclick="openNewSectionModal()" class="text-[11px] text-blue-800 font-bold hover:underline">+ New Section</button>
-            </div>
+        <div id="omrPreviewViewport" class="bg-slate-200 p-2 sm:p-4 rounded-xl">
+          <div id="printableSheet" class="a4-sheet bg-white border-2 border-slate-500 shadow-lg flex flex-col justify-between origin-top">
             <div>
               <label class="block text-[11px] font-semibold mb-1 text-slate-700">Register to Section / Class</label>
               <select id="singleRosterSectionSelect" onchange="syncRosterSectionChoice(this.value)" class="w-full border rounded-lg p-2 text-sm font-semibold text-blue-950 bg-white"></select>
@@ -471,11 +508,17 @@
         <div class="flex flex-wrap justify-between items-center gap-3">
           <div>
             <p class="text-sm font-bold text-blue-950">Single-Page A4 Layout (210mm × 297mm) with Optical Scanning Points</p>
-            <p class="text-xs text-slate-600">Includes 4 corner registration fiducials, Roll matrix anchors, and column timing marks so printed or exported sheets scan accurately.</p>
+            <p class="text-xs text-slate-600">Scanning points are border-reinforced so they never disappear when saving as PDF or printing.</p>
           </div>
           <div class="flex flex-wrap gap-2">
             <button type="button" onclick="downloadExportedOmrSheet()" class="bg-emerald-700 hover:bg-emerald-600 text-white px-4 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow">
-              Download / Export OMR Sheet (.HTML)
+              Export OMR Sheet (.HTML)
+            </button>
+            <button type="button" onclick="exportOmrSheetImage('png')" class="bg-sky-700 hover:bg-sky-600 text-white px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow">
+              Export OMR (.PNG)
+            </button>
+            <button type="button" onclick="exportOmrSheetImage('jpeg')" class="bg-indigo-700 hover:bg-indigo-600 text-white px-3.5 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow">
+              Export OMR (.JPEG)
             </button>
             <button type="button" onclick="window.print()" class="bg-blue-900 hover:bg-blue-800 text-yellow-400 px-5 py-2.5 rounded-lg text-xs sm:text-sm font-bold shadow">
               Print A4 OMR Sheet
@@ -692,6 +735,7 @@
       </section>
 
     </main>
+    </div>
 
     <footer class="text-center text-xs text-slate-500 pb-6">
       MarkBook
@@ -1653,10 +1697,42 @@
         renderExamPartsEditor();
         buildKeyGrid();
       }
-      if (tabName === "sheet") renderPrintableSheet();
+      if (tabName === "sheet") {
+        renderPrintableSheet();
+        fitOmrSheetToScreen();
+      }
       if (tabName === "results") renderResultsTable();
       if (tabName === "analysis") renderItemAnalysis();
     }
+
+    function fitOmrSheetToScreen() {
+      const viewport = document.getElementById("omrPreviewViewport");
+      const sheet = document.getElementById("printableSheet");
+      if (!viewport || !sheet) return;
+
+      sheet.style.transform = "none";
+      viewport.style.height = "auto";
+
+      const availW = Math.max(260, viewport.clientWidth - 16);
+      const sheetW = sheet.offsetWidth || 794;
+      const sheetH = sheet.offsetHeight || 1123;
+
+      if (availW < sheetW) {
+        const scale = availW / sheetW;
+        sheet.style.transform = `scale(${scale})`;
+        sheet.style.transformOrigin = "top center";
+        viewport.style.height = `${Math.ceil(sheetH * scale + 24)}px`;
+      } else {
+        sheet.style.transform = "none";
+        viewport.style.height = "auto";
+      }
+    }
+
+    window.addEventListener("resize", () => {
+      if (!document.getElementById("tab-sheet").classList.contains("hidden")) {
+        fitOmrSheetToScreen();
+      }
+    });
 
     // --- Exam Parts / Sub-Sections Management ---
     function getPartForItem(itemNum) {
@@ -2216,22 +2292,32 @@
           }
 
           const part = getPartForItem(itemNum);
-          const itemOptions = getOptionsForItem(itemNum);
-
           if (part && part.title !== activePartInCol) {
             activePartInCol = part.title;
             const partBanner = document.createElement("div");
-            partBanner.className = "bg-slate-800 text-white font-bold uppercase tracking-wide px-2 py-0.5 my-0.5 rounded-sm text-[10px] flex justify-between items-center shrink-0";
-            const isContinuation = itemNum > part.startItem;
-            const partTypeBadge = part.testType === "TF" ? "T/F" : `A–${ALL_LETTERS[(part.choiceCount || 4) - 1]}`;
-            partBanner.innerHTML = `<span>${isContinuation ? `${part.title} (cont.)` : `${part.title} (${part.startItem}–${part.endItem})`}</span><span class="text-yellow-300 text-[9px] ml-1">${partTypeBadge}</span>`;
+            const fmtBadge = part.testType === "TF" ? "T/F" : `${part.choiceCount || 4} Opts`;
+            partBanner.className = "bg-blue-950 text-yellow-300 text-[9.5px] font-bold px-2 py-0.5 rounded flex justify-between items-center gap-1 my-0.5";
+            partBanner.innerHTML = `<span class="truncate">${part.title}</span><span class="text-[8px] bg-blue-800 text-white px-1 rounded shrink-0">${fmtBadge}</span>`;
             colWrapper.appendChild(partBanner);
           }
 
+          const itemOptions = getOptionsForItem(itemNum);
           const rowDiv = document.createElement("div");
-          rowDiv.className = "flex-1 flex items-center justify-between border-b border-slate-100 last:border-none";
-          const bubblesHtml = itemOptions.map((opt) => `<span class="omr-bubble" style="width:${bubbleSize};height:${bubbleSize};font-size:${bubbleFont};">${opt}</span>`).join("");
-          rowDiv.innerHTML = `<span class="timing-tick mr-1.5" title="Row Optical Timing Mark"></span><span class="font-extrabold text-slate-950 mr-1.5" style="font-size:${itemNumFont};min-width:25px;">${itemNum}.</span><div class="flex items-center gap-1.5 flex-1 justify-start">${bubblesHtml}</div>`;
+          rowDiv.className = "flex items-center justify-start gap-2.5 py-[1px]";
+          rowDiv.innerHTML = `
+            <div class="flex items-center gap-1.5 shrink-0">
+              <span class="timing-tick"></span>
+              <span class="font-extrabold text-blue-950 font-mono" style="font-size:${itemNumFont}; min-width:26px;">${itemNum}.</span>
+            </div>
+            <div class="flex items-center justify-start gap-1 flex-wrap">
+              ${itemOptions
+                .map(
+                  (opt) =>
+                    `<span class="omr-bubble" style="width:${bubbleSize}; height:${bubbleSize}; font-size:${bubbleFont};">${opt}</span>`
+                )
+                .join("")}
+            </div>
+          `;
           colWrapper.appendChild(rowDiv);
         }
         container.appendChild(colWrapper);
@@ -2253,6 +2339,7 @@
   <style>
     @page { size: A4 portrait; margin: 5mm; }
     @media print {
+      * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; color-adjust: exact !important; }
       html, body { width: 210mm !important; height: 297mm !important; background: #fff !important; margin: 0 !important; padding: 0 !important; }
       .no-print { display: none !important; }
       #printableSheet {
@@ -2263,17 +2350,16 @@
     .a4-sheet { width: 210mm; height: 297mm; min-height: 297mm; padding: 6mm; box-sizing: border-box; margin: 12px auto; }
     .omr-bubble { border: 1.4px solid #1e3a8a; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #1e3a8a; flex-shrink: 0; line-height: 1; }
     .roll-bubble { width: 15px; height: 15px; font-size: 8.5px; border: 1.3px solid #0f172a; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-weight: 700; color: #0f172a; }
-    .anchor-box { width: 22px; height: 22px; background: #000; flex-shrink: 0; position: relative; }
-    .anchor-box::after { content: ""; position: absolute; inset: 4px; border: 2px solid #fff; }
-    .anchor-box.top-right-key::before { content: ""; position: absolute; inset: 7px; background: #fff; }
-    .timing-tick { width: 6px; height: 6px; background: #000; flex-shrink: 0; display: inline-block; }
-    .sub-anchor { width: 8px; height: 8px; background: #000; flex-shrink: 0; display: inline-block; }
+    .anchor-box { width: 22px; height: 22px; background: #000 !important; border: 6px solid #000 !important; box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 11px #000 !important; flex-shrink: 0; position: relative; box-sizing: border-box; }
+    .anchor-box.top-right-key { box-shadow: inset 0 0 0 2px #fff, inset 0 0 0 5px #000, inset 0 0 0 11px #fff !important; }
+    .timing-tick { width: 7px; height: 7px; background: #000 !important; border: 3.5px solid #000 !important; flex-shrink: 0; display: inline-block; box-sizing: border-box; }
+    .sub-anchor { width: 9px; height: 9px; background: #000 !important; border: 4.5px solid #000 !important; flex-shrink: 0; display: inline-block; box-sizing: border-box; }
   </style>
 </head>
 <body class="bg-slate-200 font-sans">
   <div class="no-print text-center py-3 bg-blue-950 text-white text-xs flex justify-center items-center gap-3">
     <span><strong>MarkBook Printable A4 OMR Sheet</strong> — Ready for printing &amp; optical camera scanning</span>
-    <button onclick="window.print()" class="bg-yellow-400 text-blue-950 font-bold px-4 py-1.5 rounded-lg">Print A4 Sheet</button>
+    <button onclick="window.print()" class="bg-yellow-400 text-blue-950 font-bold px-4 py-1.5 rounded-lg">Print / Save as PDF</button>
   </div>
   ${sheetOuterHtml}
 </body>
@@ -2282,6 +2368,294 @@
       const safeName = `${sec}_${title}_OMR_Sheet.html`.replace(/[^a-zA-Z0-9._-]+/g, "_");
       downloadTextFile(safeName, exportDoc, "text/html;charset=utf-8");
       showToast(`Exported ${safeName} with optical scanning fiducial points!`);
+    }
+
+    async function exportOmrSheetImage(format) {
+      renderPrintableSheet();
+      const fmt = format === "jpeg" ? "jpeg" : "png";
+      const ext = fmt === "jpeg" ? "jpg" : "png";
+      const mimeType = fmt === "jpeg" ? "image/jpeg" : "image/png";
+      const title = document.getElementById("examTitle").value.trim() || "OMR_Sheet";
+      const sec = document.getElementById("activeSection").value.trim() || "Section";
+      const safeName = `${sec}_${title}_OMR_Sheet.${ext}`.replace(/[^a-zA-Z0-9._-]+/g, "_");
+
+      try {
+        const count = Math.min(100, Math.max(10, parseInt(document.getElementById("itemCount").value) || 40));
+        const rollDigits = Math.min(5, Math.max(2, parseInt(document.getElementById("rollDigits").value) || 2));
+        const maxChoices = getMaxChoicesAcrossExam(count);
+        const numCols = maxChoices >= 8 ? 2 : maxChoices >= 6 ? (count > 45 ? 3 : 2) : count > 60 ? 4 : count > 25 ? 3 : 2;
+        const rowsPerCol = Math.ceil(count / numCols);
+
+        const uniquePartTypes = Array.from(new Set(examParts.map((p) =>
+          p.testType === "TF" ? "True/False" : `MCQ (${p.choiceCount || 4} Choices)`
+        )));
+        const summaryTypeLabel = uniquePartTypes.length > 1
+          ? `Mixed Format (${uniquePartTypes.join(" & ")})`
+          : (uniquePartTypes[0] || "Multiple Choice");
+
+        // High-resolution A4 canvas (210mm x 297mm) matching #printableSheet layout & styling
+        const W = 1240;
+        const H = 1754;
+        const outerPad = 36;
+        const innerPad = 24;
+        const outCanvas = document.createElement("canvas");
+        outCanvas.width = W;
+        outCanvas.height = H;
+        const ctx = outCanvas.getContext("2d");
+
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, W, H);
+        ctx.strokeStyle = "#64748b";
+        ctx.lineWidth = 4;
+        ctx.strokeRect(outerPad, outerPad, W - outerPad * 2, H - outerPad * 2);
+
+        function drawFiducial(cx, cy, size, isTopRight) {
+          const half = size / 2;
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(cx - half, cy - half, size, size);
+          ctx.fillStyle = "#ffffff";
+          const inner1 = size * 0.66;
+          ctx.fillRect(cx - inner1 / 2, cy - inner1 / 2, inner1, inner1);
+          ctx.fillStyle = "#000000";
+          const inner2 = size * 0.42;
+          ctx.fillRect(cx - inner2 / 2, cy - inner2 / 2, inner2, inner2);
+          if (isTopRight) {
+            ctx.fillStyle = "#ffffff";
+            const dot = size * 0.16;
+            ctx.fillRect(cx - dot / 2, cy - dot / 2, dot, dot);
+          }
+        }
+
+        function drawSubAnchor(cx, cy) {
+          const s = 18;
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(cx - s / 2, cy - s / 2, s, s);
+        }
+
+        const contentLeft = outerPad + innerPad;
+        const contentRight = W - outerPad - innerPad;
+        const contentW = contentRight - contentLeft;
+        const anchorSize = 46;
+        const topY = outerPad + innerPad + anchorSize / 2;
+        const botY = H - outerPad - innerPad - anchorSize / 2;
+        const leftX = contentLeft + anchorSize / 2;
+        const rightX = contentRight - anchorSize / 2;
+
+        // 4 Corner Optical Scanning Points
+        drawFiducial(leftX, topY, anchorSize, false);
+        drawFiducial(rightX, topY, anchorSize, true);
+        drawFiducial(leftX, botY, anchorSize, false);
+        drawFiducial(rightX, botY, anchorSize, false);
+
+        // Header Block (matches #sheetHeaderTitle, #sheetSubHeader & instructions)
+        ctx.fillStyle = "#172554";
+        ctx.font = "bold 28px Arial, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText((title || "Quarterly Assessment").toUpperCase(), W / 2, topY - 2);
+
+        ctx.fillStyle = "#1e40af";
+        ctx.font = "bold 17px Arial, sans-serif";
+        ctx.fillText(`Section: ${sec || "General"} • ${summaryTypeLabel} • ${count} Items`, W / 2, topY + 25);
+
+        ctx.fillStyle = "#64748b";
+        ctx.font = "13.5px Arial, sans-serif";
+        ctx.fillText("INSTRUCTIONS: Shade bubbles completely using dark pencil or black/blue pen. Keep all black corner & timing marks clear.", W / 2, topY + 47);
+
+        // Info + Roll Matrix Container (12-col split: 7 cols left, 5 cols right)
+        const boxTop = topY + 66;
+        const boxH = 290;
+        ctx.strokeStyle = "#94a3b8";
+        ctx.lineWidth = 2;
+        ctx.strokeRect(contentLeft, boxTop, contentW, boxH);
+
+        const splitX = contentLeft + contentW * (7 / 12);
+        ctx.beginPath();
+        ctx.moveTo(splitX, boxTop);
+        ctx.lineTo(splitX, boxTop + boxH);
+        ctx.stroke();
+
+        ctx.fillStyle = "#1e293b";
+        ctx.font = "17px Arial, sans-serif";
+        ctx.textAlign = "left";
+        ctx.fillText("Name: ___________________________________________________", contentLeft + 18, boxTop + 44);
+        ctx.fillText("Grade & Section: ________________________________________", contentLeft + 18, boxTop + 88);
+        ctx.fillText("Subject / Date: _________________________________________", contentLeft + 18, boxTop + 132);
+
+        ctx.fillStyle = "#f1f5f9";
+        ctx.fillRect(contentLeft + 18, boxTop + 168, splitX - contentLeft - 36, 96);
+        ctx.fillStyle = "#475569";
+        ctx.font = "bold 13px Arial, sans-serif";
+        ctx.fillText("Roll Number Shading Guide:", contentLeft + 30, boxTop + 194);
+        ctx.font = "13px Arial, sans-serif";
+        ctx.fillText("Write your Roll Number in the top boxes, then shade", contentLeft + 30, boxTop + 216);
+        ctx.fillText("the matching circle directly below each digit.", contentLeft + 30, boxTop + 238);
+
+        // Roll Number Zone with 4 Sub-Anchors
+        const rollBoxLeft = splitX + 16;
+        const rollBoxRight = contentRight - 16;
+        const rollBoxW = rollBoxRight - rollBoxLeft;
+
+        drawSubAnchor(rollBoxLeft + 12, boxTop + 22);
+        drawSubAnchor(rollBoxRight - 12, boxTop + 22);
+        drawSubAnchor(rollBoxLeft + 12, boxTop + boxH - 18);
+        drawSubAnchor(rollBoxRight - 12, boxTop + boxH - 18);
+
+        ctx.fillStyle = "#172554";
+        ctx.font = "bold 15px Arial, sans-serif";
+        ctx.textAlign = "center";
+        ctx.fillText("ROLL NUMBER", rollBoxLeft + rollBoxW / 2, boxTop + 27);
+
+        const matrixInnerLeft = rollBoxLeft + 24;
+        const matrixInnerRight = rollBoxRight - 24;
+        const matrixInnerTop = boxTop + 38;
+        const matrixInnerH = boxH - 72;
+        ctx.fillStyle = "#f8fafc";
+        ctx.fillRect(matrixInnerLeft, matrixInnerTop, matrixInnerRight - matrixInnerLeft, matrixInnerH);
+        ctx.strokeStyle = "#334155";
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(matrixInnerLeft, matrixInnerTop, matrixInnerRight - matrixInnerLeft, matrixInnerH);
+
+        const digitColW = (matrixInnerRight - matrixInnerLeft) / rollDigits;
+        const rollBubbleR = Math.min(9.5, digitColW * 0.22);
+        for (let d = 0; d < rollDigits; d++) {
+          const dx = matrixInnerLeft + d * digitColW + digitColW / 2;
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(dx - 13, matrixInnerTop + 8, 26, 24);
+          ctx.strokeStyle = "#1e293b";
+          ctx.lineWidth = 1.8;
+          ctx.strokeRect(dx - 13, matrixInnerTop + 8, 26, 24);
+
+          const bubbleAreaTop = matrixInnerTop + 46;
+          const bubbleStep = (matrixInnerH - 54) / 10;
+          for (let num = 0; num <= 9; num++) {
+            const dy = bubbleAreaTop + num * bubbleStep + bubbleStep / 2;
+            ctx.beginPath();
+            ctx.arc(dx, dy, rollBubbleR, 0, Math.PI * 2);
+            ctx.strokeStyle = "#0f172a";
+            ctx.lineWidth = 1.6;
+            ctx.stroke();
+
+            ctx.fillStyle = "#0f172a";
+            ctx.font = "bold 10.5px Arial, sans-serif";
+            ctx.fillText(String(num), dx, dy + 3.5);
+          }
+        }
+
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "10px monospace";
+        ctx.fillText("OPTICAL ROLL ZONE", rollBoxLeft + rollBoxW / 2, boxTop + boxH - 14);
+
+        // Answer Columns Grid (stretches full remaining page height)
+        const gridTop = boxTop + boxH + 18;
+        const gridBottom = botY - anchorSize / 2 - 22;
+        const gridH = gridBottom - gridTop;
+        const gapX = 18;
+        const qColW = (contentW - gapX * (numCols - 1)) / numCols;
+
+        for (let c = 0; c < numCols; c++) {
+          const cx0 = contentLeft + c * (qColW + gapX);
+          ctx.strokeStyle = "#cbd5e1";
+          ctx.lineWidth = 1.6;
+          ctx.strokeRect(cx0, gridTop, qColW, gridH);
+
+          // Build per-column items & part banners so layout matches renderPrintableSheet()
+          const entries = [];
+          let activePartInCol = null;
+          for (let r = 0; r < rowsPerCol; r++) {
+            const itemNum = c * rowsPerCol + r + 1;
+            if (itemNum > count) break;
+            const part = getPartForItem(itemNum);
+            if (part && part.title !== activePartInCol) {
+              activePartInCol = part.title;
+              entries.push({ kind: "banner", part });
+            }
+            entries.push({ kind: "item", itemNum });
+          }
+
+          const slotStep = gridH / Math.max(1, entries.length);
+          const bRadius = Math.min(13.5, Math.max(8.5, slotStep * 0.34));
+          const numFontSize = Math.min(17.5, Math.max(12, Math.round(slotStep * 0.44)));
+
+          entries.forEach((entry, idx) => {
+            const sy = gridTop + idx * slotStep;
+
+            if (entry.kind === "banner") {
+              const bannerH = Math.min(26, slotStep * 0.72);
+              const by = sy + (slotStep - bannerH) / 2;
+              ctx.fillStyle = "#172554";
+              ctx.fillRect(cx0 + 10, by, qColW - 20, bannerH);
+
+              ctx.fillStyle = "#fde047";
+              ctx.font = "bold 11.5px Arial, sans-serif";
+              ctx.textAlign = "left";
+              const partTitleText = entry.part.title || "Part";
+              ctx.fillText(partTitleText, cx0 + 18, by + bannerH * 0.68);
+
+              const badgeText = entry.part.testType === "TF" ? "T/F" : `${entry.part.choiceCount || 4} Opts`;
+              ctx.fillStyle = "#ffffff";
+              ctx.font = "bold 10px Arial, sans-serif";
+              ctx.textAlign = "right";
+              ctx.fillText(badgeText, cx0 + qColW - 18, by + bannerH * 0.66);
+              return;
+            }
+
+            const itemNum = entry.itemNum;
+            const ry = sy + slotStep / 2;
+            const itemOptions = getOptionsForItem(itemNum);
+
+            // Row timing tick
+            ctx.fillStyle = "#000000";
+            ctx.fillRect(cx0 + 12, ry - 4.5, 9, 9);
+
+            // Item number
+            ctx.fillStyle = "#172554";
+            ctx.font = `bold ${numFontSize}px monospace`;
+            ctx.textAlign = "left";
+            const itemLabel = `${itemNum}.`;
+            ctx.fillText(itemLabel, cx0 + 28, ry + numFontSize * 0.34);
+
+            // Choice bubbles placed directly adjacent to item number (matches justify-start gap-2.5)
+            const labelWidth = ctx.measureText(itemLabel).width;
+            const gapBetween = Math.max(5, Math.round(bRadius * 0.38));
+            const startBubbleX = cx0 + 28 + labelWidth + 14 + bRadius;
+
+            itemOptions.forEach((opt, optIdx) => {
+              const bx = startBubbleX + optIdx * (bRadius * 2 + gapBetween);
+              ctx.beginPath();
+              ctx.arc(bx, ry, bRadius, 0, Math.PI * 2);
+              ctx.strokeStyle = "#1e3a8a";
+              ctx.lineWidth = 1.8;
+              ctx.stroke();
+
+              ctx.fillStyle = "#1e3a8a";
+              ctx.font = `bold ${Math.max(10.5, Math.round(bRadius * 0.96))}px Arial, sans-serif`;
+              ctx.textAlign = "center";
+              ctx.fillText(opt, bx, ry + bRadius * 0.35);
+            });
+          });
+        }
+
+        // Footer Code (matches #sheetFooterCode)
+        ctx.fillStyle = "#475569";
+        ctx.font = "bold 12px monospace";
+        ctx.textAlign = "center";
+        ctx.fillText(getExamId(), W / 2, botY - 2);
+        ctx.fillStyle = "#94a3b8";
+        ctx.font = "10px Arial, sans-serif";
+        ctx.fillText("ALIGN ALL 4 CORNER SCANNING POINTS INSIDE CAMERA FRAME", W / 2, botY + 14);
+
+        const dataUrl = outCanvas.toDataURL(mimeType, 0.96);
+        const link = document.createElement("a");
+        link.href = dataUrl;
+        link.download = safeName;
+        document.body.appendChild(link);
+        link.click();
+        document.body.removeChild(link);
+        showToast(`Exported ${safeName} (${ext.toUpperCase()}) matching the HTML OMR layout!`);
+      } catch (err) {
+        console.warn("Canvas image export error:", err);
+        showToast("Unable to export image in this browser. Use Print or Export OMR Sheet (.HTML).");
+      }
     }
 
     async function startCamera() {
@@ -2364,7 +2738,8 @@
     }
 
     function detectAndWarpFourCornerFiducials(srcMat, threshMat) {
-      // Detect the 4 black square scanning anchor points near the sheet corners and perspective-warp to normalized A4 proportions
+      // 1) Primary detection: 4 black square scanning anchor points near the sheet corners
+      // 2) Fallback detection: outer sheet border quadrilateral if scanning markings were omitted/cropped
       let contours = new cv.MatVector();
       let hierarchy = new cv.Mat();
       cv.findContours(threshMat, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
@@ -2374,10 +2749,29 @@
       const minArea = (w * h) * 0.00015;
       const maxArea = (w * h) * 0.015;
       const candidates = [];
+      let largestPageQuad = null;
+      let largestPageArea = 0;
 
       for (let i = 0; i < contours.size(); i++) {
         const cnt = contours.get(i);
         const area = cv.contourArea(cnt);
+
+        // Check for outer sheet boundary fallback (4-sided polygon covering >35% of frame)
+        if (area > (w * h) * 0.35 && area > largestPageArea) {
+          const peri = cv.arcLength(cnt, true);
+          const approx = new cv.Mat();
+          cv.approxPolyDP(cnt, approx, 0.02 * peri, true);
+          if (approx.rows === 4) {
+            largestPageArea = area;
+            const pts = [];
+            for (let k = 0; k < 4; k++) {
+              pts.push({ x: approx.data32S[k * 2], y: approx.data32S[k * 2 + 1] });
+            }
+            largestPageQuad = pts;
+          }
+          approx.delete();
+        }
+
         if (area >= minArea && area <= maxArea) {
           const rect = cv.boundingRect(cnt);
           const aspect = rect.width / Math.max(1, rect.height);
@@ -2394,32 +2788,56 @@
       contours.delete();
       hierarchy.delete();
 
-      if (candidates.length < 4) return null;
-
-      // Pick the candidate closest to each of the 4 frame corners
       const corners = [
         { tx: 0, ty: 0 },     // Top-Left
         { tx: w, ty: 0 },     // Top-Right
         { tx: w, ty: h },     // Bottom-Right
         { tx: 0, ty: h }      // Bottom-Left
       ];
-      const matched = corners.map((c) => {
-        let best = null;
-        let bestDist = Infinity;
-        for (const p of candidates) {
-          const d = Math.hypot(p.x - c.tx, p.y - c.ty);
-          if (d < bestDist && d < Math.hypot(w, h) * 0.25) {
-            bestDist = d;
-            best = p;
-          }
-        }
-        return best;
-      });
 
-      if (matched.some((m) => !m)) return null;
+      let matched = null;
+      let usedFallbackBorder = false;
+
+      if (candidates.length >= 4) {
+        const anchorMatches = corners.map((c) => {
+          let best = null;
+          let bestDist = Infinity;
+          for (const p of candidates) {
+            const d = Math.hypot(p.x - c.tx, p.y - c.ty);
+            if (d < bestDist && d < Math.hypot(w, h) * 0.25) {
+              bestDist = d;
+              best = p;
+            }
+          }
+          return best;
+        });
+        if (!anchorMatches.some((m) => !m)) {
+          matched = anchorMatches;
+        }
+      }
+
+      // Fallback: if a sheet without corner markings was scanned, align using the outer sheet border corners
+      if (!matched && largestPageQuad) {
+        matched = corners.map((c) => {
+          let best = largestPageQuad[0];
+          let bestDist = Infinity;
+          for (const p of largestPageQuad) {
+            const d = Math.hypot(p.x - c.tx, p.y - c.ty);
+            if (d < bestDist) {
+              bestDist = d;
+              best = p;
+            }
+          }
+          return best;
+        });
+        usedFallbackBorder = true;
+      }
+
+      if (!matched) return null;
 
       const normW = 794;
       const normH = 1123;
+      const pad = usedFallbackBorder ? 8 : 18;
       const srcTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
         matched[0].x, matched[0].y,
         matched[1].x, matched[1].y,
@@ -2427,10 +2845,10 @@
         matched[3].x, matched[3].y
       ]);
       const dstTri = cv.matFromArray(4, 1, cv.CV_32FC2, [
-        18, 18,
-        normW - 18, 18,
-        normW - 18, normH - 18,
-        18, normH - 18
+        pad, pad,
+        normW - pad, pad,
+        normW - pad, normH - pad,
+        pad, normH - pad
       ]);
 
       const M = cv.getPerspectiveTransform(srcTri, dstTri);
@@ -2439,7 +2857,7 @@
       srcTri.delete();
       dstTri.delete();
       M.delete();
-      return { warped, points: matched };
+      return { warped, points: matched, usedFallbackBorder };
     }
 
     function captureAndGrade() {
@@ -2465,11 +2883,17 @@
       cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
       cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 15, 4);
 
-      // Attempt 4-corner fiducial alignment & perspective warp
+      // Attempt 4-corner fiducial alignment & perspective warp (with border fallback for unmarked sheets)
       const warpRes = detectAndWarpFourCornerFiducials(src, thresh);
       const activeMat = warpRes ? warpRes.warped : thresh;
       if (warpRes) {
-        showToast("4 Corner Scanning Points locked & perspective-aligned!");
+        showToast(
+          warpRes.usedFallbackBorder
+            ? "Unmarked sheet aligned using page border corners!"
+            : "4 Corner Scanning Points locked & perspective-aligned!"
+        );
+      } else {
+        showToast("Grading using full-frame guide alignment (keep sheet edges inside dashed frame).");
       }
 
       const rollDigits = parseInt(document.getElementById("rollDigits").value) || 2;
