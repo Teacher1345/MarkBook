@@ -2,33 +2,82 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=1180, initial-scale=0.32, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover" />
   <title>MarkBook</title>
 
-  <!-- Dynamic Desktop-View Viewport Scaling for Phones & Tablets -->
+  <!-- Dynamic Device View & Viewport Manager (Auto / Windows / Android / iOS) -->
   <script>
-    (function applyDesktopViewportScale() {
-      function updateViewport() {
-        const targetDesktopWidth = 1180;
-        const screenW = Math.min(window.screen.width || window.innerWidth, window.innerWidth || window.screen.width);
-        const vpMeta = document.querySelector('meta[name="viewport"]');
-        if (!vpMeta) return;
-        if (screenW && screenW < targetDesktopWidth) {
-          const scale = Math.max(0.25, +(screenW / targetDesktopWidth).toFixed(4));
-          vpMeta.setAttribute(
-            "content",
-            `width=${targetDesktopWidth}, initial-scale=${scale}, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover`
-          );
+    window.__selectedDeviceView = localStorage.getItem("markbook_device_view_v1") || "auto";
+
+    function detectHardwarePlatform() {
+      const ua = navigator.userAgent || "";
+      if (/iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)) {
+        return "ios";
+      }
+      if (/Android/i.test(ua)) {
+        return "android";
+      }
+      return "windows";
+    }
+
+    function applyDeviceViewMode(mode, persist = true) {
+      window.__selectedDeviceView = mode || "auto";
+      if (persist) {
+        localStorage.setItem("markbook_device_view_v1", window.__selectedDeviceView);
+      }
+
+      const effective = window.__selectedDeviceView === "auto"
+        ? detectHardwarePlatform()
+        : window.__selectedDeviceView;
+
+      document.documentElement.setAttribute("data-device-view", effective);
+
+      const vpMeta = document.querySelector('meta[name="viewport"]');
+      if (vpMeta) {
+        if (effective === "windows") {
+          const targetDesktopWidth = 1180;
+          const screenW = Math.min(window.screen.width || window.innerWidth, window.innerWidth || window.screen.width);
+          if (screenW && screenW < targetDesktopWidth) {
+            const scale = Math.max(0.25, +(screenW / targetDesktopWidth).toFixed(4));
+            vpMeta.setAttribute(
+              "content",
+              `width=${targetDesktopWidth}, initial-scale=${scale}, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover`
+            );
+          } else {
+            vpMeta.setAttribute(
+              "content",
+              "width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover"
+            );
+          }
         } else {
+          // Native mobile/tablet responsive fit for Android & iOS
           vpMeta.setAttribute(
             "content",
             "width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover"
           );
         }
       }
-      updateViewport();
-      window.addEventListener("orientationchange", () => setTimeout(updateViewport, 120));
-    })();
+
+      const selectEl = document.getElementById("deviceViewSelector");
+      if (selectEl) selectEl.value = window.__selectedDeviceView;
+
+      const badgeEl = document.getElementById("activePlatformBadge");
+      if (badgeEl) {
+        const labels = {
+          windows: "Windows View",
+          android: "Android View",
+          ios: "iOS View"
+        };
+        badgeEl.textContent = labels[effective] || "Windows View";
+      }
+
+      if (typeof fitOmrSheetToScreen === "function") {
+        setTimeout(fitOmrSheetToScreen, 60);
+      }
+    }
+
+    applyDeviceViewMode(window.__selectedDeviceView, false);
+    window.addEventListener("orientationchange", () => setTimeout(() => applyDeviceViewMode(window.__selectedDeviceView, false), 120));
   </script>
 
   <!-- PWA Manifest & Cross-Platform Install Meta Tags -->
@@ -146,8 +195,31 @@
       flex-shrink: 0; display: inline-block; box-sizing: border-box;
     }
     html, body {
-      min-width: 1180px;
+      max-width: 100%;
       min-height: 100dvh;
+    }
+    /* Windows Desktop View keeps full 1180px multi-column layout */
+    html[data-device-view="windows"],
+    html[data-device-view="windows"] body {
+      min-width: 1180px;
+    }
+    /* Android & iOS Mobile/Tablet Views adapt cleanly to screen width with comfortable touch targets */
+    html[data-device-view="android"] body,
+    html[data-device-view="ios"] body {
+      min-width: 0;
+      width: 100%;
+      overflow-x: hidden;
+    }
+    html[data-device-view="android"] button,
+    html[data-device-view="android"] select,
+    html[data-device-view="android"] input,
+    html[data-device-view="ios"] button,
+    html[data-device-view="ios"] select,
+    html[data-device-view="ios"] input {
+      min-height: 38px;
+    }
+    html[data-device-view="ios"] {
+      -webkit-text-size-adjust: 100%;
     }
     body {
       padding-left: env(safe-area-inset-left);
@@ -265,10 +337,22 @@
     <header class="bg-blue-950 text-white border-b-4 border-yellow-400 px-3 py-3 sm:p-4 shadow-md">
       <div class="max-w-7xl mx-auto flex flex-wrap justify-between items-center gap-2 sm:gap-3">
         <div>
-          <h1 class="text-lg sm:text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
+          <div class="flex items-center gap-2">
+            <h1 class="text-lg sm:text-xl font-bold text-yellow-400 tracking-wide">MarkBook</h1>
+            <span id="activePlatformBadge" class="text-[10px] uppercase tracking-wider bg-blue-800 text-yellow-300 border border-blue-600 px-2 py-0.5 rounded-full font-bold">Windows View</span>
+          </div>
           <p class="text-[11px] sm:text-xs text-blue-200">Signed in as: <span id="headerUserDisplay" class="font-bold text-white">Teacher</span></p>
         </div>
         <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <div class="flex items-center bg-blue-900 border border-blue-700 rounded-full px-2.5 py-0.5 text-[11px] sm:text-xs">
+            <label for="deviceViewSelector" class="text-blue-200 font-semibold mr-1.5">View:</label>
+            <select id="deviceViewSelector" onchange="applyDeviceViewMode(this.value, true)" class="bg-transparent text-yellow-300 font-bold focus:outline-none cursor-pointer !min-h-0 py-0.5">
+              <option value="auto" class="bg-blue-950 text-white">Auto Detect</option>
+              <option value="windows" class="bg-blue-950 text-white">Windows</option>
+              <option value="android" class="bg-blue-950 text-white">Android</option>
+              <option value="ios" class="bg-blue-950 text-white">iOS (iPhone/iPad)</option>
+            </select>
+          </div>
           <button type="button" id="installAppBtn" onclick="openInstallCenter()" class="bg-yellow-400 hover:bg-yellow-300 text-blue-950 font-bold text-[11px] sm:text-xs px-2.5 sm:px-3 py-1.5 rounded-full shadow">
             + Install App
           </button>
@@ -1735,8 +1819,27 @@
       const sheet = document.getElementById("printableSheet");
       if (!viewport || !sheet) return;
 
+      const viewMode = document.documentElement.getAttribute("data-device-view") || "windows";
+      if (viewMode === "windows") {
+        sheet.style.transform = "none";
+        viewport.style.height = "auto";
+        return;
+      }
+
+      // Scale A4 OMR sheet cleanly to fit Android & iOS screen widths
       sheet.style.transform = "none";
-      viewport.style.height = "auto";
+      const availableW = Math.max(260, viewport.clientWidth - 16);
+      const naturalW = sheet.offsetWidth || 794;
+      const naturalH = sheet.offsetHeight || 1123;
+      if (availableW < naturalW) {
+        const scale = availableW / naturalW;
+        sheet.style.transformOrigin = "top center";
+        sheet.style.transform = `scale(${scale.toFixed(4)})`;
+        viewport.style.height = `${Math.ceil(naturalH * scale + 24)}px`;
+      } else {
+        sheet.style.transform = "none";
+        viewport.style.height = "auto";
+      }
     }
 
     window.addEventListener("resize", () => {
@@ -1744,6 +1847,9 @@
         fitOmrSheetToScreen();
       }
     });
+
+    // Sync view selector & badge on initial load
+    applyDeviceViewMode(window.__selectedDeviceView, false);
 
     // --- Exam Parts / Sub-Sections Management ---
     function getPartForItem(itemNum) {
