@@ -1158,6 +1158,7 @@
     let pendingGoogleLink = false;
     let liveUnsubs = [];
     let liveActiveExamId = null;
+    let autoSyncTimerId = null;
 
     function stopLiveCloudListeners() {
       liveUnsubs.forEach((unsub) => {
@@ -1165,7 +1166,28 @@
       });
       liveUnsubs = [];
       liveActiveExamId = null;
+      if (autoSyncTimerId) {
+        clearInterval(autoSyncTimerId);
+        autoSyncTimerId = null;
+      }
     }
+
+    function startAutoSyncHeartbeat() {
+      if (autoSyncTimerId) clearInterval(autoSyncTimerId);
+      // Two-way auto-sync every 30 seconds (syncs two devices well within 1 minute)
+      autoSyncTimerId = setInterval(() => {
+        if (!activeTeacherProfile || activeTeacherProfile.isDemo || !navigator.onLine) return;
+        flushOfflineSyncQueue(false);
+        pullCloudWorkspace();
+      }, 30000);
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (document.visibilityState === "visible" && activeTeacherProfile && !activeTeacherProfile.isDemo && navigator.onLine) {
+        flushOfflineSyncQueue(false);
+        pullCloudWorkspace();
+      }
+    });
 
     function normalizeAccountScopeId(emailOrUid) {
       const clean = String(emailOrUid || "guest").trim().toLowerCase();
@@ -1471,11 +1493,16 @@
       renderExamLibrary();
       updateNetworkAndQueueUI();
 
-      if (navigator.onLine && !activeTeacherProfile.isDemo && db) {
-        await ensureCloudAuthSession();
-        startLiveCloudSync();
-        await pullCloudWorkspace();
-        await flushOfflineSyncQueue(false);
+      if (!activeTeacherProfile.isDemo) {
+        startAutoSyncHeartbeat();
+        if (navigator.onLine) {
+          if (db) {
+            await ensureCloudAuthSession();
+            startLiveCloudSync();
+          }
+          await flushOfflineSyncQueue(false);
+          await pullCloudWorkspace();
+        }
       }
     }
 
@@ -1883,40 +1910,93 @@
     }
 
     async function pullCloudWorkspace() {
-      if (!navigator.onLine || !activeTeacherProfile || activeTeacherProfile.isDemo || !db) return;
+      if (!navigator.onLine || !activeTeacherProfile || activeTeacherProfile.isDemo) return;
+      let pulledAny = false;
+
+      // 1) Primary Cloud Pull via Firestore
+      if (db) {
+        try {
+          await ensureCloudAuthSession();
+          const scope = getTeacherScope();
+          const examsSnap = await db.collection(`${scope}/omr_exams`).get();
+          const localExams = readLocal("EXAMS", {});
+          examsSnap.forEach((doc) => { localExams[doc.id] = doc.data(); });
+          writeLocal("EXAMS", localExams);
+
+          const rostersSnap = await db.collection(`${scope}/rosters`).get();
+          const localRosters = readLocal("ROSTERS", {});
+          const sectionsSet = new Set(readLocal("SECTIONS", []));
+          rostersSnap.forEach((doc) => {
+            const data = doc.data() || {};
+            localRosters[doc.id] = data.students || [];
+            if (data.section) sectionsSet.add(data.section);
+          });
+          writeLocal("ROSTERS", localRosters);
+          writeLocal("SECTIONS", Array.from(sectionsSet));
+
+          const activeExamId = getExamId();
+          if (activeExamId) {
+            const scansSnap = await db.collection(`${scope}/omr_exams/${activeExamId}/scans`).get();
+            const allScans = readLocal("SCANS", {});
+            allScans[activeExamId] = allScans[activeExamId] || {};
+            scansSnap.forEach((doc) => { allScans[activeExamId][doc.id] = { ...doc.data(), synced: true }; });
+            writeLocal("SCANS", allScans);
+          }
+          pulledAny = true;
+        } catch (err) {
+          console.warn("Firestore pull note:", err.message);
+        }
+      }
+
+      // 2) Secondary Cross-Device Pull via Google Sheets Backend (guarantees sync on standalone/mobile files)
       try {
-        await ensureCloudAuthSession();
-        const scope = getTeacherScope();
-        const examsSnap = await db.collection(`${scope}/omr_exams`).get();
-        const localExams = readLocal("EXAMS", {});
-        examsSnap.forEach((doc) => { localExams[doc.id] = doc.data(); });
-        writeLocal("EXAMS", localExams);
+        const res = await fetch(`${GAS_WEB_APP_URL}?action=get_workspace&t=${Date.now()}`);
+        if (res.ok) {
+          const cloudData = await res.json();
+          if (cloudData && cloudData.status === "success") {
+            if (Array.isArray(cloudData.exams) && cloudData.exams.length) {
+              const localExams = readLocal("EXAMS", {});
+              const sectionsSet = new Set(readLocal("SECTIONS", []));
+              cloudData.exams.forEach((ex) => {
+                if (ex.examId) {
+                  localExams[ex.examId] = { ...localExams[ex.examId], ...ex };
+                  if (ex.section) sectionsSet.add(ex.section);
+                }
+              });
+              writeLocal("EXAMS", localExams);
+              writeLocal("SECTIONS", Array.from(sectionsSet));
+            }
+            if (Array.isArray(cloudData.students) && cloudData.students.length) {
+              const localRosters = readLocal("ROSTERS", {});
+              const sectionsSet = new Set(readLocal("SECTIONS", []));
+              const grouped = {};
+              cloudData.students.forEach((s) => {
+                if (!s.section || !s.rollNumber) return;
+                sectionsSet.add(s.section);
+                const secId = getSectionId(s.section);
+                grouped[secId] = grouped[secId] || [];
+                grouped[secId].push(s);
+              });
+              Object.keys(grouped).forEach((secId) => {
+                localRosters[secId] = grouped[secId];
+              });
+              writeLocal("ROSTERS", localRosters);
+              writeLocal("SECTIONS", Array.from(sectionsSet));
+            }
+            pulledAny = true;
+          }
+        }
+      } catch (gasErr) {
+        console.warn("Google Sheets pull note:", gasErr.message);
+      }
 
-        const rostersSnap = await db.collection(`${scope}/rosters`).get();
-        const localRosters = readLocal("ROSTERS", {});
-        const sectionsSet = new Set(readLocal("SECTIONS", []));
-        rostersSnap.forEach((doc) => {
-          const data = doc.data() || {};
-          localRosters[doc.id] = data.students || [];
-          if (data.section) sectionsSet.add(data.section);
-        });
-        writeLocal("ROSTERS", localRosters);
-        writeLocal("SECTIONS", Array.from(sectionsSet));
-
-        const activeExamId = getExamId();
-        const scansSnap = await db.collection(`${scope}/omr_exams/${activeExamId}/scans`).get();
-        const allScans = readLocal("SCANS", {});
-        allScans[activeExamId] = allScans[activeExamId] || {};
-        scansSnap.forEach((doc) => { allScans[activeExamId][doc.id] = { ...doc.data(), synced: true }; });
-        writeLocal("SCANS", allScans);
-
+      if (pulledAny) {
         populateSectionDropdowns();
         renderExamLibrary();
         loadSectionRoster();
         renderResultsTable();
         renderItemAnalysis();
-      } catch (err) {
-        console.warn("Cloud pull note:", err.message);
+        updateNetworkAndQueueUI();
       }
     }
 
