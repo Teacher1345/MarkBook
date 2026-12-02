@@ -20,6 +20,18 @@
       return "windows";
     }
 
+    function detectAndroidFormFactor() {
+      const w = window.innerWidth || window.screen.width || 360;
+      const h = window.innerHeight || window.screen.height || 800;
+      const isPortrait = h >= w;
+      const isTablet = Math.min(w, h) >= 600;
+      return {
+        formFactor: isTablet ? "tablet" : "phone",
+        orientation: isPortrait ? "portrait" : "landscape",
+        width: w
+      };
+    }
+
     function applyDeviceViewMode(mode, persist = true) {
       window.__selectedDeviceView = mode || "auto";
       if (persist) {
@@ -31,6 +43,15 @@
         : window.__selectedDeviceView;
 
       document.documentElement.setAttribute("data-device-view", effective);
+
+      const androidMeta = detectAndroidFormFactor();
+      if (effective === "android") {
+        document.documentElement.setAttribute("data-android-form", androidMeta.formFactor);
+        document.documentElement.setAttribute("data-android-orientation", androidMeta.orientation);
+      } else {
+        document.documentElement.removeAttribute("data-android-form");
+        document.documentElement.removeAttribute("data-android-orientation");
+      }
 
       const vpMeta = document.querySelector('meta[name="viewport"]');
       if (vpMeta) {
@@ -50,7 +71,7 @@
             );
           }
         } else {
-          // Native mobile/tablet responsive fit for Android & iOS
+          // Native auto-adjust responsive fit for Android (Phone/Tablet Portrait & Landscape) & iOS
           vpMeta.setAttribute(
             "content",
             "width=device-width, initial-scale=1.0, maximum-scale=5.0, user-scalable=yes, viewport-fit=cover"
@@ -63,9 +84,12 @@
 
       const badgeEl = document.getElementById("activePlatformBadge");
       if (badgeEl) {
+        const androidLabel = androidMeta.formFactor === "tablet"
+          ? `Android Tablet (${androidMeta.orientation === "portrait" ? "Portrait" : "Landscape"})`
+          : `Android Phone (${androidMeta.orientation === "portrait" ? "Portrait" : "Landscape"})`;
         const labels = {
           windows: "Windows View",
-          android: "Android View",
+          android: androidLabel,
           ios: "iOS View"
         };
         badgeEl.textContent = labels[effective] || "Windows View";
@@ -77,7 +101,12 @@
     }
 
     applyDeviceViewMode(window.__selectedDeviceView, false);
-    window.addEventListener("orientationchange", () => setTimeout(() => applyDeviceViewMode(window.__selectedDeviceView, false), 120));
+    window.addEventListener("orientationchange", () => setTimeout(() => applyDeviceViewMode(window.__selectedDeviceView, false), 140));
+    window.addEventListener("resize", () => {
+      if ((document.documentElement.getAttribute("data-device-view") || "") === "android") {
+        applyDeviceViewMode(window.__selectedDeviceView, false);
+      }
+    });
   </script>
 
   <!-- PWA Manifest & Cross-Platform Install Meta Tags -->
@@ -213,10 +242,51 @@
     html[data-device-view="android"] button,
     html[data-device-view="android"] select,
     html[data-device-view="android"] input,
+    html[data-device-view="android"] textarea,
     html[data-device-view="ios"] button,
     html[data-device-view="ios"] select,
     html[data-device-view="ios"] input {
-      min-height: 38px;
+      min-height: 40px;
+      font-size: 14px;
+    }
+    /* Auto-adjust Android Phone & Tablet Portrait Layout */
+    html[data-device-view="android"][data-android-orientation="portrait"] header .max-w-7xl {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.5rem;
+    }
+    html[data-device-view="android"][data-android-orientation="portrait"] nav {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 0.375rem;
+    }
+    html[data-device-view="android"][data-android-orientation="portrait"] nav .tab-btn {
+      width: 100%;
+      text-align: center;
+      border-radius: 0.5rem;
+      padding: 0.55rem 0.5rem;
+      font-size: 12px;
+      line-height: 1.2;
+    }
+    html[data-device-view="android"][data-android-orientation="portrait"][data-android-form="tablet"] nav {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+    html[data-device-view="android"][data-android-orientation="portrait"] #tab-roster .grid.md\:grid-cols-2,
+    html[data-device-view="android"][data-android-orientation="portrait"] #tab-setup .grid.md\:grid-cols-4,
+    html[data-device-view="android"][data-android-orientation="portrait"] #tab-scan .grid.md\:grid-cols-2 {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    html[data-device-view="android"][data-android-orientation="portrait"][data-android-form="phone"] #answerKeyGrid {
+      grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+    }
+    html[data-device-view="android"][data-android-orientation="portrait"][data-android-form="tablet"] #answerKeyGrid {
+      grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+    }
+    html[data-device-view="android"] table {
+      display: block;
+      width: 100%;
+      overflow-x: auto;
+      -webkit-overflow-scrolling: touch;
     }
     html[data-device-view="ios"] {
       -webkit-text-size-adjust: 100%;
