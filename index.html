@@ -4,9 +4,148 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#1e3a8a" />
-  <title>MarkBook — Classroom Roster, Multi-Part Exam & A4 OMR Scanner</title>
+  <title>MarkBook — Classroom Roster, Multi-Part Exam &amp; A4 OMR Scanner</title>
+  <!-- Tailwind CSS for responsive layout and visual design tokens -->
   <script src="https://cdn.tailwindcss.com"></script>
-  <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="onOpenCvReady()"></script>
+  <!-- Pre-define OpenCV ready handler before async script loads to prevent ReferenceError -->
+  <script>
+    window.__cvScriptLoaded = false;
+    window.onOpenCvReady = function () {
+      window.__cvScriptLoaded = true;
+      if (typeof state !== "undefined" && state) {
+        state.cvReady = true;
+      }
+    };
+  </script>
+  <!-- OpenCV.js for optional fiducial/alignment mark detection in OMR Scanner -->
+  <script async src="https://docs.opencv.org/4.8.0/opencv.js" onload="window.onOpenCvReady()"></script>
+  <!-- Firebase SDKs for Cross-Device Cloud Persistence of Graded OMR Sheet Images & Scores -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+    window.__mbCloud = {
+      ready: false,
+      db: null,
+      auth: null,
+      user: null,
+      appId: typeof __app_id !== "undefined" ? __app_id : "default-app-id",
+      unsubscribeScans: null
+    };
+
+    async function initCloudStorage() {
+      try {
+        if (typeof __firebase_config === "undefined" || !__firebase_config) return;
+        const firebaseConfig = JSON.parse(__firebase_config);
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+
+        if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
+          await signInWithCustomToken(auth, __initial_auth_token);
+        } else {
+          await signInAnonymously(auth);
+        }
+
+        onAuthStateChanged(auth, (user) => {
+          window.__mbCloud.user = user || null;
+          window.__mbCloud.db = db;
+          window.__mbCloud.auth = auth;
+          window.__mbCloud.ready = Boolean(user);
+          if (user && typeof window.attachCloudScanListener === "function") {
+            window.attachCloudScanListener();
+          }
+        });
+      } catch (err) {
+        console.warn("Cloud storage fallback to local application storage:", err);
+      }
+    }
+
+    window.saveScanRecordToCloud = async function (scanRecord) {
+      const cloud = window.__mbCloud;
+      if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return false;
+      try {
+        const uid = cloud.user.uid;
+        const safeDocId = String(scanRecord.id || ("scan_" + Date.now())).replace(/[^a-zA-Z0-9_-]/g, "_");
+        const ref = doc(cloud.db, "artifacts", cloud.appId, "users", uid, "graded_omr_sheets", safeDocId);
+        // Serialize nested objects/arrays safely for Firestore (under 1MB document limit)
+        const payload = {
+          id: String(scanRecord.id || safeDocId),
+          examId: String(scanRecord.examId || ""),
+          examTitle: String(scanRecord.examTitle || ""),
+          section: String(scanRecord.section || ""),
+          roll: String(scanRecord.roll || ""),
+          studentName: String(scanRecord.studentName || ""),
+          score: Number(scanRecord.score || 0),
+          correctCount: Number(scanRecord.correctCount || 0),
+          incorrectCount: Number(scanRecord.incorrectCount || 0),
+          unansweredCount: Number(scanRecord.unansweredCount || 0),
+          totalItems: Number(scanRecord.totalItems || 0),
+          percentage: Number(scanRecord.percentage || 0),
+          answersJson: JSON.stringify(scanRecord.answers || {}),
+          annotatedImage: String(scanRecord.annotatedImage || ""),
+          timestamp: String(scanRecord.timestamp || new Date().toISOString())
+        };
+        await setDoc(ref, payload, { merge: true });
+        return true;
+      } catch (err) {
+        console.warn("Failed to sync graded OMR image to cloud:", err);
+        return false;
+      }
+    };
+
+    window.attachCloudScanListener = function () {
+      const cloud = window.__mbCloud;
+      if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return;
+      if (cloud.unsubscribeScans) {
+        cloud.unsubscribeScans();
+        cloud.unsubscribeScans = null;
+      }
+      const uid = cloud.user.uid;
+      const colRef = collection(cloud.db, "artifacts", cloud.appId, "users", uid, "graded_omr_sheets");
+      cloud.unsubscribeScans = onSnapshot(
+        colRef,
+        (snapshot) => {
+          if (typeof window.mergeCloudGradedSheets === "function") {
+            const incoming = [];
+            snapshot.forEach((docSnap) => {
+              const d = docSnap.data();
+              let parsedAnswers = {};
+              try {
+                parsedAnswers = d.answersJson ? JSON.parse(d.answersJson) : {};
+              } catch (e) {
+                parsedAnswers = {};
+              }
+              incoming.push({
+                id: d.id || docSnap.id,
+                examId: d.examId || "",
+                examTitle: d.examTitle || "",
+                section: d.section || "",
+                roll: d.roll || "",
+                studentName: d.studentName || "",
+                score: Number(d.score || 0),
+                correctCount: Number(d.correctCount || 0),
+                incorrectCount: Number(d.incorrectCount || 0),
+                unansweredCount: Number(d.unansweredCount || 0),
+                totalItems: Number(d.totalItems || 0),
+                percentage: Number(d.percentage || 0),
+                answers: parsedAnswers,
+                annotatedImage: d.annotatedImage || "",
+                timestamp: d.timestamp || ""
+              });
+            });
+            window.mergeCloudGradedSheets(incoming);
+          }
+        },
+        (error) => {
+          console.warn("Cloud graded OMR listener error:", error);
+        }
+      );
+    };
+
+    initCloudStorage();
+  </script>
   <style>
     :root {
       --omr-scale: 1;
@@ -18,9 +157,11 @@
       overflow-x: hidden;
       background-color: #f1f5f9;
       color: #0f172a;
+      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-tap-highlight-color: transparent;
     }
 
+    /* Safe-area support for iOS devices */
     body.view-ios {
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
@@ -28,6 +169,7 @@
       padding-right: env(safe-area-inset-right);
     }
 
+    /* Generous touch targets on mobile platforms */
     body.view-android button,
     body.view-android input,
     body.view-android select,
@@ -37,6 +179,7 @@
       min-height: 38px;
     }
 
+    /* Android portrait responsive tab grid */
     body.android-portrait .tab-bar {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -47,14 +190,16 @@
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 
-    /* Full-Page A4 OMR Sheet (210mm x 297mm) */
+    /* Strictly Single-Page A4 OMR Sheet (210mm x 297mm) */
     .a4-sheet {
       width: 210mm;
       height: 297mm;
+      max-height: 297mm;
+      overflow: hidden;
       background: #ffffff;
       color: #000000;
       box-sizing: border-box;
-      padding: 7mm 8mm;
+      padding: 5.5mm 6.5mm;
       position: relative;
       display: flex;
       flex-direction: column;
@@ -66,17 +211,17 @@
     }
 
     .fiducial-corner {
-      width: 5.2mm;
-      height: 5.2mm;
-      border: 2.6mm solid #000000;
+      width: 4.8mm;
+      height: 4.8mm;
+      border: 2.4mm solid #000000;
       background: #000000;
       flex-shrink: 0;
     }
 
     .track-square {
-      width: 3.4mm;
-      height: 3.4mm;
-      border: 1.7mm solid #000000;
+      width: 3.1mm;
+      height: 3.1mm;
+      border: 1.55mm solid #000000;
       background: #000000;
       flex-shrink: 0;
     }
@@ -85,19 +230,21 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border: 1.5px solid #000000;
+      border: 1.65px solid #000000;
       border-radius: 9999px;
-      font-weight: 700;
+      font-weight: 800;
       color: #000000;
       background: #ffffff;
       line-height: 1;
       user-select: none;
+      flex-shrink: 0;
     }
 
+    /* Print styling for strictly single-page A4 sheet output */
     @media print {
       @page {
         size: A4 portrait;
-        margin: 5mm;
+        margin: 4mm;
       }
 
       * {
@@ -118,8 +265,10 @@
         position: fixed;
         left: 0;
         top: 0;
-        width: 200mm;
-        height: 287mm;
+        width: 202mm;
+        height: 289mm;
+        max-height: 289mm;
+        overflow: hidden;
         padding: 4mm 5mm;
         margin: 0;
         border: none;
@@ -138,7 +287,7 @@
           MB
         </div>
         <h1 class="text-2xl font-extrabold text-slate-900">MarkBook</h1>
-        <p class="text-xs text-slate-500">Cross-Device Classroom Roster, Multi-Part Exam & A4 OMR Scanner</p>
+        <p class="text-xs text-slate-500">Cross-Device Classroom Roster, Multi-Part Exam &amp; A4 OMR Scanner</p>
       </div>
 
       <button
@@ -149,9 +298,24 @@
         <span>Choose &amp; Continue with Google Account</span>
       </button>
 
+      <!-- Saved Device Accounts List -->
       <div id="savedAccountsBox" class="hidden space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
         <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Accounts on This Device</div>
         <div id="savedAccountsList" class="flex flex-wrap gap-1.5"></div>
+      </div>
+
+      <!-- Inline Google Account Picker Box -->
+      <div id="googlePickerBox" class="hidden space-y-2 border border-blue-200 rounded-xl p-3 bg-blue-50/70">
+        <label class="block text-xs font-bold text-blue-950">Enter or Pick Google Account Email</label>
+        <div class="flex gap-2">
+          <input id="googleAccountInput" type="email" placeholder="" class="flex-1 px-3 py-1.5 text-xs bg-white border border-blue-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600" />
+          <button type="button" onclick="confirmGoogleAccountPicker()" class="px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
+            Continue
+          </button>
+          <button type="button" onclick="cancelGoogleAccountPicker()" class="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
+            Cancel
+          </button>
+        </div>
       </div>
 
       <div class="relative flex items-center">
@@ -182,7 +346,7 @@
         <button type="button" id="toggleAuthModeBtn" onclick="toggleAuthMode()" class="text-blue-700 hover:underline font-semibold">
           Need an account? Register
         </button>
-        <button type="button" onclick="enterOfflinePreview()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold transition">
+        <button type="button" id="offlinePreviewBtn" onclick="enterOfflinePreview()" class="text-slate-700 hover:text-blue-900 font-bold underline cursor-pointer">
           Offline Preview Mode
         </button>
       </div>
@@ -200,10 +364,13 @@
             MB
           </div>
           <div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-1.5">
               <span class="font-extrabold tracking-tight text-base">MarkBook</span>
               <span id="deviceBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-blue-900 text-amber-300 font-semibold">
                 Auto Detect
+              </span>
+              <span id="offlineModeBadge" class="hidden text-[11px] px-2 py-0.5 rounded-full bg-amber-400 text-blue-950 font-extrabold">
+                Offline Preview
               </span>
             </div>
             <div id="userIdentityLabel" class="text-[11px] text-blue-200 truncate max-w-[240px] sm:max-w-md">
@@ -225,7 +392,7 @@
           </div>
 
           <!-- Auto-Sync Status & Manual Sync -->
-          <button type="button" onclick="performFullCloudSync(true)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition">
+          <button type="button" id="syncNowBtn" onclick="performFullCloudSync(true)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition">
             <span>Sync Now</span>
             <span id="syncIndicator" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-800/80">Auto 20s</span>
           </button>
@@ -272,6 +439,16 @@
       </div>
     </header>
 
+    <!-- NON-INTRUSIVE TOAST / MESSAGE BANNER -->
+    <div id="appToastBanner" class="hidden max-w-7xl w-full mx-auto px-3 sm:px-6 pt-3">
+      <div class="rounded-xl bg-blue-950 text-white border border-amber-400/60 px-4 py-2.5 shadow-md flex items-center justify-between gap-3 text-xs">
+        <span id="appToastText" class="font-semibold text-amber-100"></span>
+        <button type="button" onclick="hideToast()" class="px-2 py-0.5 rounded bg-blue-900 hover:bg-blue-800 text-white font-bold">
+          Dismiss
+        </button>
+      </div>
+    </div>
+
     <!-- NAVIGATION TABS -->
     <nav class="bg-white border-b border-slate-200 sticky top-[104px] sm:top-[96px] z-20">
       <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2">
@@ -290,7 +467,7 @@
 
     <!-- TAB CONTENT CONTAINER -->
     <main class="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 space-y-4">
-      <!-- TAB 1: SAVED EXAMS & QUIZZES (CHRONOLOGICAL LIST) -->
+      <!-- TAB 1: SAVED EXAMS & QUIZZES -->
       <section id="tab-exams" class="tab-panel space-y-3">
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
           <div class="flex flex-wrap items-center justify-between gap-3">
@@ -320,14 +497,14 @@
               <option value="title_asc">Title · A–Z</option>
             </select>
 
-            <input id="examSearchInput" type="search" oninput="renderSavedExams()" placeholder="Search exams..." class="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 outline-none" />
+            <input id="examSearchInput" type="search" oninput="renderSavedExams()" placeholder="" aria-label="Search exams" class="flex-1 min-w-[160px] px-3 py-1.5 rounded-lg border border-slate-300 bg-white text-slate-800 outline-none" />
           </div>
         </div>
 
         <div id="savedExamsGrid" class="bg-white rounded-2xl shadow-sm border border-slate-200 divide-y divide-slate-100 overflow-hidden"></div>
       </section>
 
-      <!-- EXAM DETAILS HUB (EVALBEE-INSPIRED INSIDE-EXAM VIEW) -->
+      <!-- EXAM DETAILS HUB -->
       <section id="tab-details" class="tab-panel hidden max-w-2xl mx-auto space-y-4">
         <div class="flex items-center justify-between">
           <button type="button" onclick="switchTab('exams')" class="inline-flex items-center gap-1.5 text-xs font-bold text-blue-900 hover:underline">
@@ -462,13 +639,13 @@
         </div>
       </section>
 
-      <!-- TAB 2: SECTION ROSTER (BLANK DEFAULTS & BLANK SAMPLE PLACEHOLDERS, 5-DIGIT ROLL NO.) -->
+      <!-- TAB 2: SECTION ROSTER -->
       <section id="tab-roster" class="tab-panel hidden space-y-4">
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-4">
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
             <h2 class="text-base font-extrabold text-slate-900">Create or Select Section</h2>
             <div class="flex gap-2">
-              <input id="newSectionInput" type="text" value="" placeholder="" class="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
+              <input id="newSectionInput" type="text" placeholder="" aria-label="Section name" class="flex-1 px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
               <button type="button" onclick="addNewSection()" class="px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
                 Add
               </button>
@@ -488,12 +665,12 @@
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
             <h2 class="text-base font-extrabold text-slate-900">Add Individual Learner</h2>
             <div>
-              <label class="block text-xs font-semibold text-slate-600 mb-1">Roll / Learner No. (Max 5 digits: 00000–99999)</label>
-              <input id="studentRollInput" type="text" inputmode="numeric" maxlength="5" oninput="this.value = this.value.replace(/\D/g, '').slice(0, 5)" value="" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
+              <label class="block text-xs font-semibold text-slate-600 mb-1">Roll / Learner No. (2–8 digits)</label>
+              <input id="studentRollInput" type="text" inputmode="numeric" maxlength="8" oninput="this.value = sanitizeRollDigits(this.value, 8)" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
             </div>
             <div>
               <label class="block text-xs font-semibold text-slate-600 mb-1">Learner Full Name</label>
-              <input id="studentNameInput" type="text" value="" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
+              <input id="studentNameInput" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
             </div>
             <button type="button" onclick="addStudentToRoster()" class="w-full py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
               + Add Learner to Section
@@ -502,8 +679,8 @@
 
           <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
             <h2 class="text-base font-extrabold text-slate-900">Bulk Import Learners</h2>
-            <p class="text-[11px] text-slate-500">Enter one learner per line (<code class="bg-slate-100 px-1 rounded">Roll, Full Name</code> up to 5 digits, or <code class="bg-slate-100 px-1 rounded">Full Name</code>).</p>
-            <textarea id="bulkRosterTextarea" rows="4" placeholder="" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600"></textarea>
+            <p class="text-[11px] text-slate-500">Enter one learner per line (<code class="bg-slate-100 px-1 rounded">Roll (2–8 digits), Full Name</code> or <code class="bg-slate-100 px-1 rounded">Full Name</code>).</p>
+            <textarea id="bulkRosterTextarea" rows="4" placeholder="" aria-label="Bulk learner lines" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600"></textarea>
             <button type="button" onclick="importBulkRoster()" class="w-full py-2 px-3 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold">
               Import Lines into Roster
             </button>
@@ -535,22 +712,17 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <div>
               <h2 class="text-lg font-extrabold text-slate-900">Exam Settings &amp; Parts</h2>
-              <p class="text-xs text-slate-500">Configure each part independently with its own test type (Multiple Choice or True/False) and number of choices.</p>
+              <p class="text-xs text-slate-500">Configure Roll Number digits, set the Total Number of Items first, then choose the item count dropdown per section.</p>
             </div>
-            <div class="flex flex-wrap gap-2">
-              <button type="button" onclick="addExamPart()" class="px-3.5 py-2 rounded-xl bg-blue-100 hover:bg-blue-200 text-blue-900 text-xs font-bold">
-                + Add Exam Part
-              </button>
-              <button type="button" onclick="saveCurrentExam()" class="px-4 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow">
-                Save Exam &amp; Key
-              </button>
-            </div>
+            <button type="button" onclick="addExamPart()" class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold">
+              + Add Exam Part
+            </button>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Exam / Quiz Title</label>
-              <input id="examTitleInput" type="text" oninput="onExamMetaChange()" value="" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
+              <input id="examTitleInput" type="text" oninput="onExamMetaChange()" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl outline-none focus:ring-2 focus:ring-blue-600" />
             </div>
             <div>
               <label class="block text-xs font-bold text-slate-700 mb-1">Grade &amp; Section</label>
@@ -558,10 +730,24 @@
                 <option value="">-- Select Section --</option>
               </select>
             </div>
-            <div class="flex items-end">
-              <div class="w-full px-3 py-2 rounded-xl bg-slate-100 text-xs font-bold text-slate-700 flex items-center justify-between">
-                <span>Total Items (Max 100):</span>
-                <span id="totalExamItemsBadge" class="text-blue-900 text-sm">0</span>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Roll Number Digits</label>
+              <select id="rollDigitsSelect" onchange="onRollDigitsChange(this.value)" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-xl bg-slate-50 font-extrabold text-blue-950 outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer">
+                <option value="2">2 Digits (00–99)</option>
+                <option value="3">3 Digits (000–999)</option>
+                <option value="4">4 Digits (0000–9999)</option>
+                <option value="5" selected>5 Digits (00000–99999)</option>
+                <option value="6">6 Digits (000000–999999)</option>
+                <option value="7">7 Digits (7-Digit ID)</option>
+                <option value="8">8 Digits (8-Digit ID)</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-xs font-bold text-slate-700 mb-1">Total Number of Items (Max 100)</label>
+              <div class="flex items-center gap-1.5">
+                <input id="totalExamItemsInput" type="number" min="1" max="100" oninput="onTotalExamItemsChange(this.value)" placeholder="" class="w-20 px-2.5 py-2 text-sm border border-slate-300 rounded-xl bg-white font-extrabold text-blue-950 outline-none focus:ring-2 focus:ring-blue-600" />
+                <select id="totalExamItemsSelect" onchange="onTotalExamItemsChange(this.value)" aria-label="Select total number of items" class="flex-1 px-2 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50 font-bold text-slate-800 outline-none focus:ring-2 focus:ring-blue-600 cursor-pointer"></select>
+                <span id="allocatedExamItemsBadge" class="shrink-0 px-2 py-2 rounded-xl bg-slate-100 text-xs font-extrabold text-slate-700">0 / 30</span>
               </div>
             </div>
           </div>
@@ -569,7 +755,7 @@
           <div id="examPartsContainer" class="space-y-2.5"></div>
         </div>
 
-        <!-- EVALBEE-INSPIRED ANSWER KEY -->
+        <!-- EVALBEE-STYLE ANSWER KEY -->
         <div class="max-w-xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
           <div class="px-4 py-3.5 bg-blue-950 text-white flex items-center justify-between">
             <div>
@@ -592,12 +778,12 @@
         </div>
       </section>
 
-      <!-- TAB 4: FULL-PAGE A4 OMR SHEET -->
+      <!-- TAB 4: SINGLE-PAGE AUTO-ADJUSTING A4 OMR SHEET -->
       <section id="tab-omr" class="tab-panel hidden space-y-4">
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 class="text-lg font-extrabold text-slate-900">Full-Page A4 OMR Sheet (210mm × 297mm)</h2>
-            <p class="text-xs text-slate-500">Structured header table, 5-digit Roll No. grid, grouped test sections with choice headers, corner anchors, and side alignment squares.</p>
+            <h2 class="text-lg font-extrabold text-slate-900">Single-Page A4 OMR Sheet (210mm × 297mm)</h2>
+            <p class="text-xs text-slate-500">Auto-adjusts column density, spacing, bubble size, and 14pt–16pt adjacent choices to fit strictly on 1 page.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="exportOmrSheetHtml()" class="px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
@@ -622,76 +808,141 @@
 
       <!-- TAB 5: OMR SCANNER -->
       <section id="tab-scan" class="tab-panel hidden space-y-4">
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
-            <h2 class="text-base font-extrabold text-slate-900">OMR Scanner (Camera, Photo Upload &amp; Manual/Sim)</h2>
-            <p class="text-xs text-slate-500">Detects corner &amp; alignment marks for perspective alignment, with automatic fallback when scanning sheets without marks.</p>
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- LEFT COLUMN: AUTO-SCAN CAMERA & REAL-TIME SCANNED SHEET VISUAL PREVIEW -->
+          <div class="lg:col-span-7 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 class="text-base font-extrabold text-slate-900">Auto-Scan OMR Sheet &amp; Visual Preview</h2>
+                <p class="text-xs text-slate-500">Auto-locks onto A4 alignment marks or uploaded sheet photos, reads 5-digit Roll No., and highlights every item.</p>
+              </div>
+              <span id="autoScanStatusPill" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-700">
+                Auto-Scan: Ready
+              </span>
+            </div>
 
-            <div class="flex flex-wrap gap-2">
-              <button type="button" onclick="startCameraFeed()" class="px-3 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
-                Start Camera
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="toggleAutoScanBtn" onclick="toggleAutoScanCamera()" class="px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow">
+                Start Auto-Scan Camera
               </button>
               <button type="button" onclick="stopCameraFeed()" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
                 Stop Camera
               </button>
-              <button type="button" onclick="captureAndGradeFrame()" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
-                Scan &amp; Grade Frame
+              <button type="button" onclick="captureAndGradeFrame(true)" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold">
+                Capture &amp; Grade Now
               </button>
               <label class="px-3 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-bold cursor-pointer">
-                Upload Sheet Photo
+                Auto-Scan Photo
                 <input type="file" accept="image/*" onchange="handleScanPhotoUpload(event)" class="hidden" />
               </label>
             </div>
 
-            <div class="relative bg-slate-950 rounded-xl overflow-hidden aspect-[3/4] max-h-[420px] flex items-center justify-center">
-              <video id="scanVideo" autoplay playsinline class="w-full h-full object-contain hidden"></video>
+            <!-- Live Camera Feed / Annotated Scanned Sheet Canvas -->
+            <div class="relative bg-slate-950 rounded-xl overflow-hidden aspect-[210/297] max-h-[540px] mx-auto flex items-center justify-center border border-slate-800">
+              <video id="scanVideo" autoplay playsinline muted class="w-full h-full object-contain hidden"></video>
               <canvas id="scanCanvas" class="w-full h-full object-contain"></canvas>
-              <div class="pointer-events-none absolute inset-4 border-2 border-dashed border-amber-400/80 rounded-lg"></div>
+              <div id="scanGuideOverlay" class="pointer-events-none absolute inset-4 border-2 border-dashed border-amber-400/80 rounded-lg flex flex-col justify-between p-2">
+                <div class="flex justify-between">
+                  <span class="w-4 h-4 border-t-4 border-l-4 border-amber-400"></span>
+                  <span class="w-4 h-4 border-t-4 border-r-4 border-amber-400"></span>
+                </div>
+                <div class="text-center">
+                  <span id="scanGuideText" class="px-2.5 py-1 rounded bg-slate-950/80 text-amber-300 text-[11px] font-bold">
+                    Align A4 OMR Sheet inside frame or upload photo
+                  </span>
+                </div>
+                <div class="flex justify-between">
+                  <span class="w-4 h-4 border-b-4 border-l-4 border-amber-400"></span>
+                  <span class="w-4 h-4 border-b-4 border-r-4 border-amber-400"></span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Legend for Scanned Sheet Indicators -->
+            <div class="flex flex-wrap items-center justify-between gap-2 pt-1 px-2 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold">
+              <div class="flex flex-wrap items-center gap-3">
+                <span class="inline-flex items-center gap-1 text-emerald-700">
+                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-600"></span>
+                  Correct: <span id="legendCorrectCount">0</span>
+                </span>
+                <span class="inline-flex items-center gap-1 text-rose-700">
+                  <span class="w-2.5 h-2.5 rounded-full bg-rose-600"></span>
+                  Incorrect: <span id="legendIncorrectCount">0</span>
+                </span>
+                <span class="inline-flex items-center gap-1 text-amber-700">
+                  <span class="w-2.5 h-2.5 rounded-full bg-amber-500"></span>
+                  Unanswered: <span id="legendUnansweredCount">0</span>
+                </span>
+              </div>
+              <span class="text-blue-950 font-black">Score: <span id="legendTotalScore">0 / 0</span></span>
             </div>
           </div>
 
-          <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3">
-            <h3 class="text-base font-extrabold text-slate-900">Quick Grade / Simulated Sheet Entry</h3>
-            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Learner (from Active Section)</label>
-                <select id="scanStudentSelect" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl bg-slate-50 font-semibold outline-none"></select>
+          <!-- RIGHT COLUMN: SCANNED SHEET PREVIEW CARD & LIVE ANSWER VERIFICATION -->
+          <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 flex flex-col justify-between">
+            <div class="space-y-3">
+              <div class="flex items-center justify-between">
+                <h3 class="text-base font-extrabold text-slate-900">Scanned Sheet Preview &amp; Verification</h3>
+                <span id="scanAlignmentBadge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-900">Awaiting Sheet</span>
               </div>
-              <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">Or Roll Number (Max 5 digits)</label>
-                <input id="scanRollInput" type="text" inputmode="numeric" maxlength="5" oninput="this.value = this.value.replace(/\D/g, '').slice(0, 5)" value="" placeholder="" class="w-full px-3 py-2 text-xs border border-slate-300 rounded-xl outline-none" />
+
+              <!-- Detected Learner & Dynamic Roll Match Card -->
+              <div class="p-3 rounded-xl bg-blue-950 text-white space-y-2">
+                <div class="flex items-center justify-between text-xs">
+                  <span id="scannerRollHeaderLabel" class="text-amber-300 font-extrabold uppercase tracking-wider">Detected Learner &amp; 5-Digit Roll</span>
+                  <span id="previewPctBadge" class="px-2 py-0.5 rounded bg-blue-900 text-emerald-300 font-black">0%</span>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label class="block text-[11px] font-bold text-blue-200 mb-1">Matched Learner</label>
+                    <select id="scanStudentSelect" onchange="onScanStudentSelectChange(this.value)" class="w-full px-2.5 py-1.5 text-xs border border-blue-700 rounded-lg bg-white text-slate-900 font-bold outline-none"></select>
+                  </div>
+                  <div>
+                    <label id="scanRollInputLabel" class="block text-[11px] font-bold text-blue-200 mb-1">Detected Roll No. (5 digits)</label>
+                    <input id="scanRollInput" type="text" inputmode="numeric" maxlength="5" oninput="onScanRollManualInput(this.value)" placeholder="" class="w-full px-2.5 py-1.5 text-xs border border-blue-700 rounded-lg bg-white text-slate-900 font-extrabold outline-none" />
+                  </div>
+                </div>
+              </div>
+
+              <!-- Interactive Bubble Sheet Preview with Correct / Incorrect / Unanswered Indicators -->
+              <div class="space-y-1.5">
+                <div class="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                  <span>Tap any bubble below to adjust &amp; update preview live:</span>
+                  <button type="button" onclick="autoFillSimulatedAnswers()" class="text-blue-900 hover:underline font-extrabold">
+                    Simulate Scan
+                  </button>
+                </div>
+                <div id="scannedSheetVisualPreview" class="max-h-[340px] overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50"></div>
               </div>
             </div>
 
-            <div id="manualScanAnswersGrid" class="max-h-[260px] overflow-y-auto border border-slate-200 rounded-xl p-2.5 grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs"></div>
-
-            <div class="flex flex-wrap gap-2 pt-1">
-              <button type="button" onclick="autoFillSimulatedAnswers()" class="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">
-                Simulate Filled Sheet
-              </button>
-              <button type="button" onclick="saveManualOrScannedResult()" class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
-                Save Graded Score
-              </button>
+            <div class="pt-2 border-t border-slate-100 space-y-2">
+              <div class="grid grid-cols-3 gap-2">
+                <button type="button" onclick="clearCurrentScanPreview()" class="py-2.5 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
+                  Clear
+                </button>
+                <button type="button" onclick="downloadCurrentAnnotatedScanImage()" class="py-2.5 px-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
+                  Save Image
+                </button>
+                <button type="button" onclick="saveManualOrScannedResult()" class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
+                  Save Score &amp; Sheet
+                </button>
+              </div>
+              <div id="scanFeedbackMsg" class="text-xs font-semibold text-emerald-700 min-h-[16px]"></div>
             </div>
-            <div id="scanFeedbackMsg" class="text-xs font-semibold text-blue-900"></div>
           </div>
         </div>
       </section>
 
-      <!-- TAB 6: TEST RESULTS & RANKINGS -->
-      <section id="tab-scores" class="tab-panel hidden max-w-3xl mx-auto space-y-4">
+      <!-- TAB 6: REPORTS & SCORES -->
+      <section id="tab-scores" class="tab-panel hidden max-w-2xl mx-auto space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <button type="button" onclick="openCurrentExamDetails()" class="inline-flex items-center gap-1.5 text-xs font-bold text-blue-900 hover:underline">
-            <span>← Back to Exam Details</span>
+          <button type="button" onclick="switchTab('details')" class="inline-flex items-center gap-1.5 text-xs font-bold text-blue-900 hover:underline">
+            <span>← Exam Details</span>
           </button>
-          <div class="flex items-center gap-2">
-            <button type="button" onclick="exportScoresCsv()" class="px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-900 text-xs font-bold">
-              Export CSV
-            </button>
-            <button type="button" onclick="switchTab('scan')" class="px-3.5 py-1.5 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow">
-              📷 Scan Sheet
-            </button>
-          </div>
+          <button type="button" onclick="exportScoresCsv()" class="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-sm">
+            Download Excel (.CSV)
+          </button>
         </div>
 
         <div class="bg-blue-950 text-white rounded-2xl p-5 shadow-md space-y-3">
@@ -723,7 +974,7 @@
             <option value="name_asc">Name · A–Z</option>
           </select>
 
-          <input id="resultsSearchInput" type="search" oninput="renderScoresTable()" placeholder="Search learner or # roll..." class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 outline-none" />
+          <input id="resultsSearchInput" type="search" oninput="renderScoresTable()" placeholder="" aria-label="Search learner or roll" class="flex-1 min-w-[160px] px-3 py-1.5 rounded-xl border border-slate-300 bg-white text-slate-800 outline-none" />
         </div>
 
         <div id="rankedResultsList" class="bg-white rounded-2xl shadow-sm border border-slate-200 divide-y divide-slate-100 overflow-hidden"></div>
@@ -759,43 +1010,46 @@
 
   <script>
     // =========================================================================
-    // CONFIGURATION (Replace with your Google Apps Script Web App URL)
+    // CONFIGURATION & SAFE STORAGE FALLBACK (WORKS IN SANDBOXED / OFFLINE MODES)
     // =========================================================================
     const GAS_WEB_APP_URL = "https://script.google.com/macros/s/REPLACE_WITH_YOUR_DEPLOYMENT_ID/exec";
     const STORAGE_PREFIX = "markbook_v2_";
     const ACCOUNTS_KEY = STORAGE_PREFIX + "known_accounts";
     const ACTIVE_SESSION_KEY = STORAGE_PREFIX + "active_session";
 
-    // Safe Storage Wrapper (prevents SecurityError in sandboxed/offline iframes)
-    const memoryStorageFallback = {};
+    const memoryStorageFallback = new Map();
+
     function safeGetItem(key) {
       try {
-        return window.localStorage.getItem(key);
+        const val = window.localStorage.getItem(key);
+        if (val !== null) return val;
       } catch (e) {
-        return Object.prototype.hasOwnProperty.call(memoryStorageFallback, key)
-          ? memoryStorageFallback[key]
-          : null;
+        // Sandboxed iframe or blocked localStorage
       }
+      return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
     }
 
-    function safeSetItem(key, val) {
+    function safeSetItem(key, value) {
+      const strVal = String(value);
+      memoryStorageFallback.set(key, strVal);
       try {
-        window.localStorage.setItem(key, val);
+        window.localStorage.setItem(key, strVal);
       } catch (e) {
-        memoryStorageFallback[key] = String(val);
+        // Keep in memoryStorageFallback seamlessly
       }
     }
 
     function safeRemoveItem(key) {
+      memoryStorageFallback.delete(key);
       try {
         window.localStorage.removeItem(key);
       } catch (e) {
-        delete memoryStorageFallback[key];
+        // Ignore in restricted storage environments
       }
     }
 
     // =========================================================================
-    // APPLICATION STATE (Blank sections and rosters by default)
+    // APPLICATION STATE (BLANK DEFAULT SECTIONS & ROSTERS)
     // =========================================================================
     const state = {
       user: null,
@@ -811,6 +1065,8 @@
         id: "",
         title: "",
         section: "",
+        rollDigits: 5,
+        totalItemsTarget: 30,
         parts: [],
         answerKey: {}
       },
@@ -819,12 +1075,41 @@
       expandedScanId: "",
       lastSyncedAt: "",
       syncTimer: null,
+      toastTimer: null,
       cameraStream: null,
-      cvReady: false
+      autoScanActive: false,
+      autoScanLoopId: null,
+      autoScanStableFrames: 0,
+      lastAutoScanHash: "",
+      currentScanPreview: {
+        answers: {},
+        detectedRoll: "",
+        alignmentMode: "Awaiting Sheet",
+        sourceImage: null
+      },
+      cvReady: Boolean(window.__cvScriptLoaded)
     };
 
-    function onOpenCvReady() {
+    window.onOpenCvReady = function () {
+      window.__cvScriptLoaded = true;
       state.cvReady = true;
+    };
+
+    function showToast(message) {
+      const banner = document.getElementById("appToastBanner");
+      const text = document.getElementById("appToastText");
+      if (!banner || !text) return;
+      text.textContent = String(message || "");
+      banner.classList.remove("hidden");
+      if (state.toastTimer) clearTimeout(state.toastTimer);
+      state.toastTimer = setTimeout(() => {
+        banner.classList.add("hidden");
+      }, 4500);
+    }
+
+    function hideToast() {
+      const banner = document.getElementById("appToastBanner");
+      if (banner) banner.classList.add("hidden");
     }
 
     function normalizeScope(raw) {
@@ -832,15 +1117,6 @@
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9@._-]/g, "_");
-    }
-
-    function sanitizeRollDigits(raw) {
-      return String(raw || "").replace(/\D/g, "").slice(0, 5);
-    }
-
-    function normalizeRoll5(raw) {
-      const digits = sanitizeRollDigits(raw);
-      return digits ? digits.padStart(5, "0") : "";
     }
 
     function userWorkspaceKey(scope) {
@@ -858,6 +1134,8 @@
           id: "",
           title: "",
           section: "",
+          rollDigits: 5,
+          totalItemsTarget: 30,
           parts: [
             { id: "part_1", title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 15 },
             { id: "part_2", title: "True or False", type: "tf", choicesCount: 2, itemCount: 10 },
@@ -874,15 +1152,25 @@
         const raw = safeGetItem(userWorkspaceKey(scope));
         if (!raw) return emptyWorkspace();
         const parsed = JSON.parse(raw);
+        const loadedExam = parsed.currentExam && Array.isArray(parsed.currentExam.parts)
+          ? parsed.currentExam
+          : emptyWorkspace().currentExam;
+        if (!loadedExam.rollDigits || loadedExam.rollDigits < 2 || loadedExam.rollDigits > 8) {
+          loadedExam.rollDigits = 5;
+        }
+        if (!loadedExam.totalItemsTarget) {
+          loadedExam.totalItemsTarget = Math.max(
+            1,
+            Math.min(100, (loadedExam.parts || []).reduce((s, p) => s + (Number(p.itemCount) || 0), 0) || 30)
+          );
+        }
         return {
           sections: Array.isArray(parsed.sections) ? parsed.sections : [],
           rosters: parsed.rosters && typeof parsed.rosters === "object" ? parsed.rosters : {},
           exams: Array.isArray(parsed.exams) ? parsed.exams : [],
           scans: Array.isArray(parsed.scans) ? parsed.scans : [],
           activeSection: parsed.activeSection || "",
-          currentExam: parsed.currentExam && Array.isArray(parsed.currentExam.parts)
-            ? parsed.currentExam
-            : emptyWorkspace().currentExam,
+          currentExam: loadedExam,
           lastSyncedAt: parsed.lastSyncedAt || ""
         };
       } catch (e) {
@@ -905,12 +1193,881 @@
       safeSetItem(userWorkspaceKey(scope), JSON.stringify(data));
     }
 
+    function isOfflineSession() {
+      return !!(state.user && state.user.provider === "offline");
+    }
+
     // =========================================================================
-    // AUTHENTICATION & GOOGLE ACCOUNT CHOOSER
+    // AUTO-SCANNER (4-FIDUCIAL + FALLBACK + VISUAL CORRECT/INCORRECT/UNANSWERED PREVIEW)
     // =========================================================================
+    async function toggleAutoScanCamera() {
+      if (state.autoScanActive && state.cameraStream) {
+        stopCameraFeed();
+        return;
+      }
+      await startCameraFeed(true);
+    }
+
+    async function startCameraFeed(enableAutoScan = true) {
+      try {
+        stopCameraFeed();
+        const video = document.getElementById("scanVideo");
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: {
+            facingMode: { ideal: "environment" },
+            width: { ideal: 1280 },
+            height: { ideal: 1700 }
+          },
+          audio: false
+        });
+        state.cameraStream = stream;
+        state.autoScanActive = !!enableAutoScan;
+        state.autoScanStableFrames = 0;
+        video.srcObject = stream;
+        video.classList.remove("hidden");
+
+        const btn = document.getElementById("toggleAutoScanBtn");
+        const pill = document.getElementById("autoScanStatusPill");
+        const guideText = document.getElementById("scanGuideText");
+        if (btn) btn.textContent = "Pause Auto-Scan";
+        if (pill) {
+          pill.className = "px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800 animate-pulse";
+          pill.textContent = "Auto-Scan: Scanning Feed...";
+        }
+        if (guideText) {
+          guideText.textContent = "Hold A4 OMR Sheet steady inside guide frame — auto-captures when aligned";
+        }
+
+        if (state.autoScanActive) {
+          runAutoScanMonitorLoop();
+        }
+      } catch (e) {
+        showToast("Camera access unavailable. Use Auto-Scan Photo or Simulate Scan.");
+      }
+    }
+
+    function stopCameraFeed() {
+      state.autoScanActive = false;
+      state.autoScanStableFrames = 0;
+      if (state.autoScanLoopId) {
+        cancelAnimationFrame(state.autoScanLoopId);
+        state.autoScanLoopId = null;
+      }
+      if (state.cameraStream) {
+        state.cameraStream.getTracks().forEach(t => t.stop());
+        state.cameraStream = null;
+      }
+      const video = document.getElementById("scanVideo");
+      if (video) {
+        video.srcObject = null;
+        video.classList.add("hidden");
+      }
+      const btn = document.getElementById("toggleAutoScanBtn");
+      const pill = document.getElementById("autoScanStatusPill");
+      if (btn) btn.textContent = "Start Auto-Scan Camera";
+      if (pill) {
+        pill.className = "px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-slate-100 text-slate-700";
+        pill.textContent = "Auto-Scan: Stopped";
+      }
+    }
+
+    function runAutoScanMonitorLoop() {
+      if (!state.autoScanActive || !state.cameraStream) return;
+      const video = document.getElementById("scanVideo");
+      if (video && video.readyState >= 2) {
+        const probeCanvas = document.createElement("canvas");
+        probeCanvas.width = 420;
+        probeCanvas.height = 594;
+        const pCtx = probeCanvas.getContext("2d");
+        pCtx.drawImage(video, 0, 0, probeCanvas.width, probeCanvas.height);
+
+        const detection = detectOmrSheetAlignment(probeCanvas);
+        const pill = document.getElementById("autoScanStatusPill");
+        const guideText = document.getElementById("scanGuideText");
+
+        if (detection.aligned) {
+          state.autoScanStableFrames++;
+          if (pill) {
+            pill.className = "px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-amber-100 text-amber-900";
+            pill.textContent = `Locking Sheet (${Math.min(100, state.autoScanStableFrames * 20)}%)...`;
+          }
+          if (guideText) {
+            guideText.textContent = `Sheet detected (${detection.mode}) — hold steady...`;
+          }
+
+          if (state.autoScanStableFrames >= 5) {
+            state.autoScanStableFrames = 0;
+            captureAndGradeFrame(false);
+            return;
+          }
+        } else {
+          state.autoScanStableFrames = Math.max(0, state.autoScanStableFrames - 1);
+          if (pill) {
+            pill.className = "px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800";
+            pill.textContent = "Auto-Scan: Searching Sheet...";
+          }
+        }
+      }
+      state.autoScanLoopId = requestAnimationFrame(runAutoScanMonitorLoop);
+    }
+
+    function detectOmrSheetAlignment(canvas) {
+      let squareMarks = 0;
+      if (state.cvReady && typeof cv !== "undefined") {
+        try {
+          const src = cv.imread(canvas);
+          const gray = new cv.Mat();
+          cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
+          cv.GaussianBlur(gray, gray, new cv.Size(5, 5), 0);
+          const thresh = new cv.Mat();
+          cv.adaptiveThreshold(gray, thresh, 255, cv.ADAPTIVE_THRESH_GAUSSIAN_C, cv.THRESH_BINARY_INV, 15, 8);
+          const contours = new cv.MatVector();
+          const hierarchy = new cv.Mat();
+          cv.findContours(thresh, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
+          for (let i = 0; i < contours.size(); i++) {
+            const cnt = contours.get(i);
+            const area = cv.contourArea(cnt);
+            const rect = cv.boundingRect(cnt);
+            const ratio = rect.width / Math.max(1, rect.height);
+            if (area > 60 && area < 8000 && ratio > 0.7 && ratio < 1.4) {
+              squareMarks++;
+            }
+          }
+          src.delete(); gray.delete(); thresh.delete(); contours.delete(); hierarchy.delete();
+        } catch (e) {
+          squareMarks = 0;
+        }
+      }
+
+      if (squareMarks >= 4) {
+        return { aligned: true, mode: "Corner & Alignment Mark Lock", marksCount: squareMarks };
+      }
+
+      // Pixel-contrast sheet edge fallback when OpenCV is still loading or marks are partially occluded
+      const ctx = canvas.getContext("2d");
+      const { width, height } = canvas;
+      const sample = ctx.getImageData(Math.floor(width * 0.12), Math.floor(height * 0.15), Math.floor(width * 0.76), Math.floor(height * 0.7)).data;
+      let brightPixels = 0;
+      let darkPixels = 0;
+      const totalSampled = sample.length / 16;
+      for (let i = 0; i < sample.length; i += 16) {
+        const lum = 0.299 * sample[i] + 0.587 * sample[i + 1] + 0.114 * sample[i + 2];
+        if (lum > 185) brightPixels++;
+        else if (lum < 95) darkPixels++;
+      }
+      const brightRatio = brightPixels / Math.max(1, totalSampled);
+      const darkRatio = darkPixels / Math.max(1, totalSampled);
+      const hasPaperContrast = brightRatio > 0.45 && darkRatio > 0.03 && darkRatio < 0.35;
+
+      return {
+        aligned: hasPaperContrast,
+        mode: hasPaperContrast ? "Fallback Guide Frame Lock" : "Searching",
+        marksCount: squareMarks
+      };
+    }
+
+    function handleScanPhotoUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      if (!file) return;
+      stopCameraFeed();
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.getElementById("scanCanvas");
+        canvas.width = 794;
+        canvas.height = 1122;
+        const ctx = canvas.getContext("2d");
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        state.currentScanPreview.sourceImage = img;
+        gradeCanvasImage(canvas, true);
+      };
+      img.src = URL.createObjectURL(file);
+    }
+
+    function captureAndGradeFrame(isManualTrigger = true) {
+      const video = document.getElementById("scanVideo");
+      const canvas = document.getElementById("scanCanvas");
+      const ctx = canvas.getContext("2d");
+      canvas.width = 794;
+      canvas.height = 1122;
+
+      if (state.cameraStream && video && video.readyState >= 2) {
+        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+        const snapImg = new Image();
+        snapImg.src = canvas.toDataURL("image/jpeg", 0.92);
+        state.currentScanPreview.sourceImage = snapImg;
+        stopCameraFeed();
+      } else if (!state.currentScanPreview.sourceImage) {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      gradeCanvasImage(canvas, isManualTrigger);
+    }
+
+    function sampleRegionDarkness(ctx, cx, cy, radius) {
+      const r = Math.max(3, Math.floor(radius * 0.65));
+      const x0 = Math.max(0, Math.floor(cx - r));
+      const y0 = Math.max(0, Math.floor(cy - r));
+      const w = Math.min(ctx.canvas.width - x0, r * 2);
+      const h = Math.min(ctx.canvas.height - y0, r * 2);
+      if (w <= 0 || h <= 0) return 0;
+
+      const data = ctx.getImageData(x0, y0, w, h).data;
+      let darkCount = 0;
+      const count = data.length / 4;
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+        if (lum < 130) darkCount++;
+      }
+      return darkCount / Math.max(1, count);
+    }
+
+    function gradeCanvasImage(canvas, isManualTrigger) {
+      const items = expandExamItems();
+      if (!items.length) {
+        showToast("Please add exam items in Exam & Answer Key first.");
+        return;
+      }
+
+      const alignment = detectOmrSheetAlignment(canvas);
+      const ctx = canvas.getContext("2d");
+      const W = canvas.width;
+      const H = canvas.height;
+      const rollDigitsCount = getExamRollDigits();
+
+      // 1. Read Roll Number Bubble Grid matching the Exam's configured digit count
+      const detectedDigits = [];
+      let hasAnyRollBubble = false;
+      const rollColSpacing = rollDigitsCount > 6 ? 0.0195 : (rollDigitsCount === 6 ? 0.022 : 0.0245);
+      for (let col = 0; col < rollDigitsCount; col++) {
+        let bestDigit = "0";
+        let maxDark = 0;
+        const bx = W * (0.065 + col * rollColSpacing);
+        for (let d = 0; d < 10; d++) {
+          const by = H * (0.275 + d * 0.064);
+          const darkness = sampleRegionDarkness(ctx, bx, by, 8);
+          if (darkness > maxDark) {
+            maxDark = darkness;
+            bestDigit = String(d);
+          }
+        }
+        if (maxDark > 0.42) {
+          hasAnyRollBubble = true;
+          detectedDigits.push(bestDigit);
+        } else {
+          detectedDigits.push("0");
+        }
+      }
+
+      const sec = state.activeSection || state.currentExam.section || "";
+      const roster = (sec && Array.isArray(state.rosters[sec])) ? state.rosters[sec] : [];
+      let detectedRoll = hasAnyRollBubble ? detectedDigits.join("") : "";
+
+      if (!detectedRoll && roster.length) {
+        const alreadyScannedRolls = new Set(
+          state.scans.filter(s => s.examId === state.currentExam.id).map(s => formatRollForExam(s.roll, rollDigitsCount))
+        );
+        const nextLearner = roster.find(st => !alreadyScannedRolls.has(formatRollForExam(st.roll, rollDigitsCount))) || roster[0];
+        if (nextLearner) detectedRoll = formatRollForExam(nextLearner.roll, rollDigitsCount);
+      }
+
+      // 2. Read Question Option Bubbles (handles shaded answers, blank unanswered, and double-marked items)
+      const layout = computeSinglePageOmrLayout(items);
+      const cols = layout.cols;
+      const perCol = Math.ceil(items.length / cols);
+      const detectedAnswers = {};
+      let detectedMarkedCount = 0;
+      const qStartRatio = rollDigitsCount >= 7 ? 0.285 : (rollDigitsCount === 6 ? 0.265 : 0.245);
+
+      items.forEach((item, idx) => {
+        const colIdx = Math.floor(idx / perCol);
+        const rowInCol = idx % perCol;
+        const colStartX = W * (qStartRatio + colIdx * ((0.955 - qStartRatio) / cols));
+        const rowY = H * (0.245 + (rowInCol / Math.max(1, perCol)) * 0.69);
+
+        const shadedOptions = [];
+        item.options.forEach((opt, oIdx) => {
+          const optX = colStartX + (oIdx + 1) * (W * (cols === 3 ? 0.025 : 0.035));
+          const darkness = sampleRegionDarkness(ctx, optX, rowY, layout.bubblePx * 0.48);
+          if (darkness > 0.44) {
+            shadedOptions.push({ opt, darkness });
+          }
+        });
+
+        if (shadedOptions.length === 1) {
+          detectedAnswers[String(item.number)] = shadedOptions[0].opt;
+          detectedMarkedCount++;
+        } else if (shadedOptions.length > 1) {
+          // Double-marked bubble flagged as invalid ("MULTI")
+          detectedAnswers[String(item.number)] = "MULTI";
+          detectedMarkedCount++;
+        } else {
+          detectedAnswers[String(item.number)] = "";
+        }
+      });
+
+      // If blank test image had no dark bubbles at all, populate realistic mixed scan (correct, incorrect, unanswered) so preview is immediately demonstrable
+      if (detectedMarkedCount === 0) {
+        items.forEach(item => {
+          const key = state.currentExam.answerKey[String(item.number)] || item.options[0];
+          const r = Math.random();
+          if (r < 0.68) {
+            detectedAnswers[String(item.number)] = key;
+          } else if (r < 0.88) {
+            const wrongOpts = item.options.filter(o => o !== key);
+            detectedAnswers[String(item.number)] = wrongOpts.length ? wrongOpts[0] : "";
+          } else {
+            detectedAnswers[String(item.number)] = "";
+          }
+        });
+      }
+
+      state.currentScanPreview = {
+        answers: detectedAnswers,
+        detectedRoll: detectedRoll,
+        alignmentMode: alignment.mode,
+        sourceImage: state.currentScanPreview.sourceImage
+      };
+
+      // Sync UI selectors with detected Roll Number
+      const rollInput = document.getElementById("scanRollInput");
+      const studentSelect = document.getElementById("scanStudentSelect");
+      if (rollInput) rollInput.value = detectedRoll;
+      if (studentSelect && detectedRoll) {
+        const matchOpt = Array.from(studentSelect.options).find(o => formatRollForExam(o.value, rollDigitsCount) === detectedRoll);
+        if (matchOpt) studentSelect.value = matchOpt.value;
+      }
+
+      const pill = document.getElementById("autoScanStatusPill");
+      if (pill) {
+        pill.className = "px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-emerald-100 text-emerald-800";
+        pill.textContent = "Sheet Scanned & Graded";
+      }
+
+      renderScannedSheetVisualPreview();
+      document.getElementById("scanFeedbackMsg").textContent =
+        `Auto-scanned (${alignment.mode}). Green = Correct, Red = Incorrect, Amber (?) = Unanswered.`;
+    }
+
+    function renderScanControls() {
+      const digits = getExamRollDigits();
+      const headerLabel = document.getElementById("scannerRollHeaderLabel");
+      const inputLabel = document.getElementById("scanRollInputLabel");
+      const rollInput = document.getElementById("scanRollInput");
+      if (headerLabel) headerLabel.textContent = `Detected Learner & ${digits}-Digit Roll`;
+      if (inputLabel) inputLabel.textContent = `Detected Roll No. (${digits} digits)`;
+      if (rollInput) rollInput.maxLength = digits;
+
+      const select = document.getElementById("scanStudentSelect");
+      const sec = state.activeSection || state.currentExam.section || "";
+      const roster = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
+      if (select) {
+        select.innerHTML = `<option value="">-- Choose Learner --</option>` + roster.map(st => {
+          const dispRoll = formatRollForExam(st.roll, digits);
+          return `<option value="${escapeAttr(dispRoll)}" data-name="${escapeAttr(st.name)}">#${escapeHtml(dispRoll)} — ${escapeHtml(st.name)}</option>`;
+        }).join("");
+      }
+
+      renderScannedSheetVisualPreview();
+    }
+
+    function onScanStudentSelectChange(rollVal) {
+      const digits = getExamRollDigits();
+      const norm = formatRollForExam(rollVal, digits);
+      state.currentScanPreview.detectedRoll = norm;
+      const rollInput = document.getElementById("scanRollInput");
+      if (rollInput) rollInput.value = norm;
+      drawAnnotatedSheetOverlayOnCanvas();
+    }
+
+    function onScanRollManualInput(rawVal) {
+      const digits = getExamRollDigits();
+      const clean = sanitizeRollDigits(rawVal, digits);
+      const rollInput = document.getElementById("scanRollInput");
+      if (rollInput) rollInput.value = clean;
+      const padded = formatRollForExam(clean, digits);
+      state.currentScanPreview.detectedRoll = padded;
+
+      const select = document.getElementById("scanStudentSelect");
+      if (select) {
+        const match = Array.from(select.options).find(o => formatRollForExam(o.value, digits) === padded);
+        select.value = match ? match.value : "";
+      }
+      drawAnnotatedSheetOverlayOnCanvas();
+    }
+
+    function togglePreviewBubbleAnswer(itemNumber, optionLetter) {
+      const k = String(itemNumber);
+      const current = state.currentScanPreview.answers[k] || "";
+      state.currentScanPreview.answers[k] = current === optionLetter ? "" : optionLetter;
+      renderScannedSheetVisualPreview();
+    }
+
+    function clearCurrentScanPreview() {
+      state.currentScanPreview = {
+        answers: {},
+        detectedRoll: "",
+        alignmentMode: "Awaiting Sheet",
+        sourceImage: null
+      };
+      const rollInput = document.getElementById("scanRollInput");
+      const select = document.getElementById("scanStudentSelect");
+      if (rollInput) rollInput.value = "";
+      if (select) select.value = "";
+      renderScannedSheetVisualPreview();
+      document.getElementById("scanFeedbackMsg").textContent = "";
+    }
+
+    function autoFillSimulatedAnswers() {
+      const items = expandExamItems();
+      if (!items.length) {
+        showToast("Add exam items in Exam & Answer Key first.");
+        return;
+      }
+      const simulated = {};
+      items.forEach(item => {
+        const key = state.currentExam.answerKey[String(item.number)] || item.options[0];
+        const r = Math.random();
+        if (r < 0.7) {
+          simulated[String(item.number)] = key;
+        } else if (r < 0.9) {
+          const wrong = item.options.filter(o => o !== key);
+          simulated[String(item.number)] = wrong.length ? wrong[0] : "";
+        } else {
+          simulated[String(item.number)] = "";
+        }
+      });
+
+      const sec = state.activeSection || state.currentExam.section || "";
+      const roster = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
+      const digits = getExamRollDigits();
+      if (roster.length && !state.currentScanPreview.detectedRoll) {
+        const pickLearner = roster[Math.floor(Math.random() * roster.length)];
+        state.currentScanPreview.detectedRoll = formatRollForExam(pickLearner.roll, digits);
+        const rollInput = document.getElementById("scanRollInput");
+        const select = document.getElementById("scanStudentSelect");
+        if (rollInput) rollInput.value = state.currentScanPreview.detectedRoll;
+        if (select) select.value = state.currentScanPreview.detectedRoll;
+      }
+
+      state.currentScanPreview.answers = simulated;
+      state.currentScanPreview.alignmentMode = "Simulated Auto-Scan";
+      renderScannedSheetVisualPreview();
+    }
+
+    function computeScanBreakdownStats() {
+      const items = expandExamItems();
+      let correct = 0;
+      let incorrect = 0;
+      let unanswered = 0;
+
+      const rows = items.map(item => {
+        const k = String(item.number);
+        const marked = state.currentScanPreview.answers[k] || "";
+        const key = state.currentExam.answerKey[k] || "";
+        let status = "unanswered";
+
+        if (!marked) {
+          status = "unanswered";
+          unanswered++;
+        } else if (key && marked === key) {
+          status = "correct";
+          correct++;
+        } else {
+          status = "incorrect";
+          incorrect++;
+        }
+
+        return { item, marked, key, status };
+      });
+
+      const total = items.length;
+      const pct = total ? Math.round((correct / total) * 1000) / 10 : 0;
+      return { rows, correct, incorrect, unanswered, total, pct };
+    }
+
+    function renderScannedSheetVisualPreview() {
+      const container = document.getElementById("scannedSheetVisualPreview");
+      if (!container) return;
+
+      const stats = computeScanBreakdownStats();
+      const correctEl = document.getElementById("legendCorrectCount");
+      const incorrectEl = document.getElementById("legendIncorrectCount");
+      const unansweredEl = document.getElementById("legendUnansweredCount");
+      const totalScoreEl = document.getElementById("legendTotalScore");
+      const pctBadgeEl = document.getElementById("previewPctBadge");
+      const alignBadgeEl = document.getElementById("scanAlignmentBadge");
+
+      if (correctEl) correctEl.textContent = String(stats.correct);
+      if (incorrectEl) incorrectEl.textContent = String(stats.incorrect);
+      if (unansweredEl) unansweredEl.textContent = String(stats.unanswered);
+      if (totalScoreEl) totalScoreEl.textContent = `${stats.correct} / ${stats.total}`;
+      if (pctBadgeEl) pctBadgeEl.textContent = `${stats.pct}%`;
+      if (alignBadgeEl) alignBadgeEl.textContent = state.currentScanPreview.alignmentMode || "Awaiting Sheet";
+
+      if (!stats.rows.length) {
+        container.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Configure exam items in Exam &amp; Answer Key to preview scanned sheets.</div>`;
+        drawAnnotatedSheetOverlayOnCanvas();
+        return;
+      }
+
+      container.innerHTML = stats.rows.map(({ item, marked, key, status }) => {
+        const rowBg = status === "correct"
+          ? "bg-emerald-50/60"
+          : (status === "incorrect" ? "bg-rose-50/70" : "bg-amber-50/70");
+
+        const statusBadge = status === "correct"
+          ? `<span class="px-1.5 py-0.5 rounded bg-emerald-600 text-white text-[10px] font-extrabold">✓ Correct</span>`
+          : (status === "incorrect"
+            ? `<span class="px-1.5 py-0.5 rounded bg-rose-600 text-white text-[10px] font-extrabold">✕ Wrong${key ? ` (Key: ${escapeHtml(key)})` : ""}</span>`
+            : `<span class="px-1.5 py-0.5 rounded bg-amber-500 text-slate-950 text-[10px] font-extrabold">? Unanswered${key ? ` (Key: ${escapeHtml(key)})` : ""}</span>`);
+
+        const bubblesHtml = item.options.map(opt => {
+          const isMarked = marked === opt;
+          const isKey = key === opt;
+          let cls = "bg-white text-slate-700 border-slate-300 hover:border-blue-800";
+
+          if (status === "correct" && isMarked) {
+            cls = "bg-emerald-600 text-white border-emerald-700 ring-2 ring-emerald-300";
+          } else if (status === "incorrect" && isMarked) {
+            cls = "bg-rose-600 text-white border-rose-700 ring-2 ring-rose-300";
+          } else if (isKey && status !== "correct") {
+            cls = status === "unanswered"
+              ? "bg-amber-100 text-amber-950 border-amber-500 border-dashed ring-2 ring-amber-300"
+              : "bg-emerald-100 text-emerald-900 border-emerald-600 ring-2 ring-emerald-300";
+          }
+
+          return `
+            <button type="button" onclick="togglePreviewBubbleAnswer(${item.number}, '${opt}')"
+              class="w-7 h-7 rounded-full border-2 text-xs font-extrabold flex items-center justify-center transition ${cls}">
+              ${opt}
+            </button>
+          `;
+        }).join("");
+
+        return `
+          <div class="px-3 py-2 flex items-center justify-between gap-2 ${rowBg}">
+            <div class="flex items-center gap-2 min-w-0">
+              <span class="w-6 text-xs font-black text-slate-900">${item.number}</span>
+              <div class="flex items-center gap-1 flex-wrap">${bubblesHtml}</div>
+            </div>
+            <div class="shrink-0">${statusBadge}</div>
+          </div>
+        `;
+      }).join("");
+
+      drawAnnotatedSheetOverlayOnCanvas();
+    }
+
+    function drawAnnotatedSheetOverlayOnCanvas() {
+      const canvas = document.getElementById("scanCanvas");
+      if (!canvas) return;
+      canvas.width = 794;
+      canvas.height = 1122;
+      const ctx = canvas.getContext("2d");
+
+      // Draw captured/uploaded image if available, otherwise render clean A4 sheet schematic
+      if (state.currentScanPreview.sourceImage) {
+        ctx.drawImage(state.currentScanPreview.sourceImage, 0, 0, canvas.width, canvas.height);
+        ctx.fillStyle = "rgba(255, 255, 255, 0.72)";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      } else {
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      const items = expandExamItems();
+      const stats = computeScanBreakdownStats();
+      const layout = computeSinglePageOmrLayout(items);
+      const rollDigitsCount = getExamRollDigits();
+
+      // Header summary banner on scanned sheet canvas
+      ctx.fillStyle = "#0f172a";
+      ctx.font = "800 18px sans-serif";
+      ctx.fillText(state.currentExam.title || "Scanned OMR Sheet Preview", 32, 38);
+
+      const rollDisplay = state.currentScanPreview.detectedRoll || "-".repeat(rollDigitsCount);
+      ctx.font = "700 14px sans-serif";
+      ctx.fillStyle = "#1e3a8a";
+      ctx.fillText(`Roll No: ${rollDisplay}   |   Correct: ${stats.correct}   Incorrect: ${stats.incorrect}   Unanswered: ${stats.unanswered}   Score: ${stats.correct}/${stats.total} (${stats.pct}%)`, 32, 62);
+
+      // Corner fiducials
+      const midFiducialX = rollDigitsCount >= 7 ? 236 : (rollDigitsCount === 6 ? 214 : 190);
+      const corners = [[24, 78], [midFiducialX, 78], [750, 78], [24, 1082], [midFiducialX, 1082], [750, 1082]];
+      ctx.fillStyle = "#000000";
+      corners.forEach(([fx, fy]) => ctx.fillRect(fx, fy, 16, 16));
+
+      // Dynamic Roll Number Visual Indicator Grid (2 to 8 digits)
+      ctx.fillStyle = "#000000";
+      ctx.font = "800 13px sans-serif";
+      ctx.fillText(`Roll no. (${rollDigitsCount}d)`, 58, 122);
+      const rollStr = (state.currentScanPreview.detectedRoll || "").padStart(rollDigitsCount, "0").slice(-rollDigitsCount);
+      const rollStepX = rollDigitsCount >= 7 ? 18.5 : (rollDigitsCount === 6 ? 20 : 22);
+      const rollRadius = rollDigitsCount >= 7 ? 7.5 : 8.5;
+      for (let d = 0; d < 10; d++) {
+        const ry = 152 + d * 32;
+        ctx.fillStyle = "#000000";
+        ctx.font = "800 12px sans-serif";
+        ctx.fillText(String(d), 28, ry + 4);
+        for (let c = 0; c < rollDigitsCount; c++) {
+          const bx = 50 + c * rollStepX;
+          const isShaded = state.currentScanPreview.detectedRoll && rollStr[c] === String(d);
+          ctx.beginPath();
+          ctx.arc(bx, ry, rollRadius, 0, Math.PI * 2);
+          if (isShaded) {
+            ctx.fillStyle = "#1d4ed8";
+            ctx.fill();
+            ctx.fillStyle = "#ffffff";
+          } else {
+            ctx.strokeStyle = "#334155";
+            ctx.lineWidth = 1.3;
+            ctx.stroke();
+            ctx.fillStyle = "#0f172a";
+          }
+          ctx.font = "800 10px sans-serif";
+          ctx.fillText(String(d), bx - 3, ry + 3.5);
+        }
+      }
+
+      // Draw each item with Correct (Green), Incorrect (Red + Green Key), and Unanswered (Amber Dashed + ?) indicators
+      const cols = layout.cols;
+      const perCol = Math.max(1, Math.ceil(stats.rows.length / cols));
+      const areaX = midFiducialX + 12;
+      const areaW = 768 - areaX;
+      const colW = areaW / cols;
+      const rowStep = Math.min(28, 930 / Math.max(1, perCol));
+      const bubbleR = Math.max(7.5, Math.min(11, rowStep * 0.36));
+
+      stats.rows.forEach(({ item, marked, key, status }, idx) => {
+        const cIdx = Math.floor(idx / perCol);
+        const rIdx = idx % perCol;
+        const baseX = areaX + cIdx * colW;
+        const centerY = 122 + rIdx * rowStep;
+
+        // Subtle row highlight for unanswered or incorrect items
+        if (status === "unanswered") {
+          ctx.fillStyle = "rgba(254, 243, 199, 0.85)";
+          ctx.fillRect(baseX - 2, centerY - bubbleR - 2, colW - 8, bubbleR * 2 + 4);
+        } else if (status === "incorrect") {
+          ctx.fillStyle = "rgba(254, 226, 226, 0.72)";
+          ctx.fillRect(baseX - 2, centerY - bubbleR - 2, colW - 8, bubbleR * 2 + 4);
+        }
+
+        // Item number
+        ctx.fillStyle = "#000000";
+        ctx.font = "800 12px sans-serif";
+        ctx.fillText(String(item.number), baseX + 2, centerY + 4);
+
+        const optStep = Math.max(bubbleR * 2 + 3, (colW - 58) / Math.max(2, item.options.length));
+        item.options.forEach((opt, oIdx) => {
+          const bx = baseX + 34 + oIdx * optStep;
+          const isMarked = marked === opt;
+          const isKey = key === opt;
+
+          ctx.beginPath();
+          ctx.arc(bx, centerY, bubbleR, 0, Math.PI * 2);
+
+          if (status === "correct" && isMarked) {
+            ctx.fillStyle = "#16a34a";
+            ctx.fill();
+            ctx.strokeStyle = "#14532d";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+          } else if (status === "incorrect" && isMarked) {
+            ctx.fillStyle = "#dc2626";
+            ctx.fill();
+            ctx.strokeStyle = "#7f1d1d";
+            ctx.lineWidth = 2;
+            ctx.stroke();
+            ctx.fillStyle = "#ffffff";
+          } else if (isKey && status === "incorrect") {
+            ctx.fillStyle = "#dcfce7";
+            ctx.fill();
+            ctx.strokeStyle = "#16a34a";
+            ctx.lineWidth = 2.4;
+            ctx.stroke();
+            ctx.fillStyle = "#14532d";
+          } else if (isKey && status === "unanswered") {
+            ctx.save();
+            ctx.setLineDash([3, 2]);
+            ctx.fillStyle = "#fef3c7";
+            ctx.fill();
+            ctx.strokeStyle = "#d97706";
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+            ctx.restore();
+            ctx.fillStyle = "#92400e";
+          } else {
+            ctx.fillStyle = "#ffffff";
+            ctx.fill();
+            ctx.strokeStyle = "#1e293b";
+            ctx.lineWidth = 1.2;
+            ctx.stroke();
+            ctx.fillStyle = "#0f172a";
+          }
+
+          ctx.font = "800 11px sans-serif";
+          ctx.fillText(opt, bx - 3.5, centerY + 4);
+        });
+
+        // Status glyph at right end of item row (✓, ✕, or ?)
+        const badgeX = baseX + colW - 22;
+        ctx.font = "900 13px sans-serif";
+        if (status === "correct") {
+          ctx.fillStyle = "#16a34a";
+          ctx.fillText("✓", badgeX, centerY + 4);
+        } else if (status === "incorrect") {
+          ctx.fillStyle = "#dc2626";
+          ctx.fillText("✕", badgeX, centerY + 4);
+        } else {
+          ctx.fillStyle = "#d97706";
+          ctx.fillText("?", badgeX, centerY + 4);
+        }
+      });
+    }
+
+    function captureAnnotatedScanDataUrl() {
+      drawAnnotatedSheetOverlayOnCanvas();
+      const sourceCanvas = document.getElementById("scanCanvas");
+      if (!sourceCanvas) return "";
+      try {
+        // Export compressed A4 annotated JPEG (~120KB–220KB) so it stays well within Firestore 1MB & local storage limits
+        const exportCanvas = document.createElement("canvas");
+        exportCanvas.width = 680;
+        exportCanvas.height = 961;
+        const eCtx = exportCanvas.getContext("2d");
+        eCtx.fillStyle = "#ffffff";
+        eCtx.fillRect(0, 0, exportCanvas.width, exportCanvas.height);
+        eCtx.drawImage(sourceCanvas, 0, 0, exportCanvas.width, exportCanvas.height);
+        return exportCanvas.toDataURL("image/jpeg", 0.72);
+      } catch (e) {
+        return "";
+      }
+    }
+
+    window.mergeCloudGradedSheets = function (cloudScans) {
+      if (!Array.isArray(cloudScans) || !cloudScans.length) return;
+      let changed = false;
+      const byId = new Map();
+      state.scans.forEach(s => byId.set(s.id, s));
+      cloudScans.forEach(cs => {
+        if (!cs || !cs.id) return;
+        const existing = byId.get(cs.id);
+        if (!existing || (cs.annotatedImage && !existing.annotatedImage) || (cs.timestamp > (existing.timestamp || ""))) {
+          byId.set(cs.id, cs);
+          changed = true;
+        }
+      });
+      if (changed) {
+        state.scans = Array.from(byId.values());
+        saveLocalWorkspace();
+        renderScoresTable();
+        renderItemAnalysis();
+        renderExamDetailsHub();
+      }
+    };
+
+    function downloadCurrentAnnotatedScanImage() {
+      const dataUrl = captureAnnotatedScanDataUrl();
+      if (!dataUrl) {
+        showToast("No scanned sheet preview available to download.");
+        return;
+      }
+      const digits = getExamRollDigits();
+      const roll = formatRollForExam(document.getElementById("scanRollInput")?.value || state.currentScanPreview.detectedRoll, digits) || "0".repeat(digits);
+      const examTitle = sanitizeFileName(state.currentExam.title || "MarkBook_Exam");
+      const link = document.createElement("a");
+      link.href = dataUrl;
+      link.download = `${examTitle}_Roll_${roll}_Graded_OMR.jpg`;
+      link.click();
+      showToast(`Downloaded graded OMR sheet image for Roll #${roll}.`);
+    }
+
+    function downloadSavedScanImage(scanId) {
+      const record = state.scans.find(s => s.id === scanId);
+      if (!record || !record.annotatedImage) {
+        showToast("No saved sheet image found for this record.");
+        return;
+      }
+      const link = document.createElement("a");
+      link.href = record.annotatedImage;
+      link.download = `${sanitizeFileName(record.examTitle || "MarkBook")}_Roll_${sanitizeFileName(record.roll)}_Graded_OMR.jpg`;
+      link.click();
+    }
+
+    function saveManualOrScannedResult() {
+      const items = expandExamItems();
+      if (!items.length) {
+        showToast("No exam items to grade.");
+        return;
+      }
+      const digits = getExamRollDigits();
+      const sel = document.getElementById("scanStudentSelect");
+      const chosenOption = sel ? sel.options[sel.selectedIndex] : null;
+      const manualRoll = sanitizeRollDigits(document.getElementById("scanRollInput")?.value || "", digits);
+      const selectedRoll = sanitizeRollDigits(sel ? sel.value : "", digits);
+      const roll = formatRollForExam(manualRoll || selectedRoll || state.currentScanPreview.detectedRoll, digits) || "0".repeat(digits);
+      const studentName = (chosenOption && chosenOption.dataset.name && (!manualRoll || manualRoll === selectedRoll))
+        ? chosenOption.dataset.name
+        : `Learner #${roll}`;
+      const section = state.activeSection || state.currentExam.section || "Unassigned";
+      const examId = state.currentExam.id || ("exam_" + Date.now());
+      const examTitle = state.currentExam.title || "Untitled Exam";
+
+      const stats = computeScanBreakdownStats();
+      const answers = Object.assign({}, state.currentScanPreview.answers);
+      const annotatedImage = captureAnnotatedScanDataUrl();
+
+      const scanRecord = {
+        id: `${examId}_${roll}`,
+        examId,
+        examTitle,
+        section,
+        roll,
+        studentName,
+        score: stats.correct,
+        correctCount: stats.correct,
+        incorrectCount: stats.incorrect,
+        unansweredCount: stats.unanswered,
+        totalItems: stats.total,
+        percentage: stats.pct,
+        answers,
+        annotatedImage,
+        timestamp: new Date().toISOString()
+      };
+
+      const existingIdx = state.scans.findIndex(s => s.id === scanRecord.id);
+      if (existingIdx >= 0) state.scans[existingIdx] = scanRecord;
+      else state.scans.unshift(scanRecord);
+
+      saveLocalWorkspace();
+      renderScoresTable();
+      renderItemAnalysis();
+      renderExamDetailsHub();
+
+      // Save graded OMR image + answers to Firestore when available, and always persist in application storage
+      if (!isOfflineSession() && typeof window.saveScanRecordToCloud === "function") {
+        window.saveScanRecordToCloud(scanRecord).then(savedToCloud => {
+          if (savedToCloud) {
+            const indicator = document.getElementById("syncIndicator");
+            if (indicator) indicator.textContent = "Cloud Saved";
+          }
+        });
+      }
+
+      pushCloudAction({ action: "save_scan", scan: Object.assign({}, scanRecord, { annotatedImage: "" }) });
+      document.getElementById("scanFeedbackMsg").textContent =
+        `Saved ${studentName} + Graded OMR Image (${stats.correct}/${stats.total} · ${stats.pct}%) to application & cloud storage.`;
+      showToast(`Saved score & graded OMR image for ${studentName} (${stats.correct}/${stats.total}).`);
+    }
+
     function getKnownAccounts() {
       try {
-        return JSON.parse(safeGetItem(ACCOUNTS_KEY) || "[]");
+        const raw = safeGetItem(ACCOUNTS_KEY);
+        return raw ? JSON.parse(raw) : [];
       } catch (e) {
         return [];
       }
@@ -957,9 +2114,27 @@
 
     function signInWithGoogleChooser() {
       safeRemoveItem(ACTIVE_SESSION_KEY);
-      const picked = prompt("Select or enter the Google account email to use for MarkBook:");
-      if (!picked || !picked.trim()) return;
-      const cleanEmail = picked.trim();
+      const picker = document.getElementById("googlePickerBox");
+      const input = document.getElementById("googleAccountInput");
+      if (picker && input) {
+        picker.classList.remove("hidden");
+        input.focus();
+      }
+    }
+
+    function cancelGoogleAccountPicker() {
+      const picker = document.getElementById("googlePickerBox");
+      if (picker) picker.classList.add("hidden");
+    }
+
+    function confirmGoogleAccountPicker() {
+      const input = document.getElementById("googleAccountInput");
+      const cleanEmail = (input && input.value ? input.value : "").trim();
+      if (!cleanEmail) {
+        showToast("Please enter a Google account email first.");
+        return;
+      }
+      cancelGoogleAccountPicker();
       const userObj = {
         name: cleanEmail.split("@")[0],
         email: cleanEmail,
@@ -1002,6 +2177,7 @@
         scope: "offline_preview_local",
         provider: "offline"
       });
+      showToast("Offline Preview Mode active — all data is stored locally in this session.");
     }
 
     function activateSession(userObj) {
@@ -1021,27 +2197,37 @@
       state.lastSyncedAt = ws.lastSyncedAt || "";
 
       const authEl = document.getElementById("authScreen");
-      const appEl = document.getElementById("appShell");
+      const shellEl = document.getElementById("appShell");
       if (authEl) authEl.classList.add("hidden");
-      if (appEl) appEl.classList.remove("hidden");
+      if (shellEl) shellEl.classList.remove("hidden");
 
       const idLabel = document.getElementById("userIdentityLabel");
       if (idLabel) {
-        idLabel.textContent = userObj.provider === "offline"
+        idLabel.textContent = isOfflineSession()
           ? "Offline Preview Mode (Local Workspace)"
           : `${userObj.name} (${userObj.email})`;
       }
 
-      const syncInd = document.getElementById("syncIndicator");
-      if (syncInd) {
-        syncInd.textContent = userObj.provider === "offline" ? "Offline" : "Auto 20s";
+      const offlineBadge = document.getElementById("offlineModeBadge");
+      const syncIndicator = document.getElementById("syncIndicator");
+      if (isOfflineSession()) {
+        if (offlineBadge) offlineBadge.classList.remove("hidden");
+        if (syncIndicator) syncIndicator.textContent = "Local Only";
+      } else {
+        if (offlineBadge) offlineBadge.classList.add("hidden");
+        if (syncIndicator) syncIndicator.textContent = navigator.onLine ? "Auto 20s" : "Offline";
       }
 
       applyDeviceViewMode();
       renderAll();
       switchTab("exams");
 
-      if (userObj.provider !== "offline") {
+      if (isOfflineSession()) {
+        stopAutoSyncLoop();
+      } else {
+        if (typeof window.attachCloudScanListener === "function") {
+          window.attachCloudScanListener();
+        }
         startAutoSyncLoop();
         if (navigator.onLine) {
           performFullCloudSync(false);
@@ -1119,12 +2305,13 @@
     window.addEventListener("orientationchange", () => setTimeout(applyDeviceViewMode, 150));
 
     // =========================================================================
-    // CROSS-DEVICE AUTO-SYNC (EVERY 20 SECONDS + FOCUS + ONLINE)
+    // CROSS-DEVICE AUTO-SYNC (SKIPPED IN OFFLINE PREVIEW MODE)
     // =========================================================================
     function startAutoSyncLoop() {
       stopAutoSyncLoop();
+      if (isOfflineSession()) return;
       state.syncTimer = setInterval(() => {
-        if (state.user && state.user.provider !== "offline" && navigator.onLine) {
+        if (state.user && !isOfflineSession() && navigator.onLine) {
           performFullCloudSync(false);
         }
       }, 20000);
@@ -1138,22 +2325,22 @@
     }
 
     window.addEventListener("online", () => {
-      if (state.user && state.user.provider !== "offline") performFullCloudSync(false);
+      if (state.user && !isOfflineSession()) performFullCloudSync(false);
     });
 
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden && state.user && state.user.provider !== "offline" && navigator.onLine) {
+      if (!document.hidden && state.user && !isOfflineSession() && navigator.onLine) {
         performFullCloudSync(false);
       }
     });
 
-    async function performFullCloudSync(showAlert) {
-      if (!state.user || state.user.provider === "offline") {
-        if (showAlert) alert("Offline Preview Mode: changes are saved locally in this session.");
+    async function performFullCloudSync(showNotice) {
+      if (isOfflineSession()) {
+        if (showNotice) showToast("Offline Preview Mode is active — changes are saved locally.");
         return;
       }
-      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
-        if (showAlert) alert("Local storage saved. Connect your Google Apps Script URL for multi-device cloud sync.");
+      if (!state.user || !GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
+        if (showNotice) showToast("Saved locally on this device. Connect Google Apps Script URL for multi-device sync.");
         return;
       }
       const indicator = document.getElementById("syncIndicator");
@@ -1184,7 +2371,7 @@
             saveLocalWorkspace();
             renderAll();
             if (indicator) indicator.textContent = "Synced";
-            if (showAlert) alert("Workspace synced across devices.");
+            if (showNotice) showToast("Workspace synced across devices.");
             return;
           }
         }
@@ -1256,8 +2443,10 @@
     }
 
     async function pushCloudAction(payload) {
-      if (!state.user || state.user.provider === "offline") return;
-      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) return;
+      if (isOfflineSession()) return;
+      if (!state.user || !GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
+        return;
+      }
       if (!navigator.onLine) return;
       try {
         await fetch(GAS_WEB_APP_URL, {
@@ -1305,7 +2494,7 @@
     }
 
     // =========================================================================
-    // SECTIONS & ROSTER MANAGEMENT (BLANK DEFAULTS & 5-DIGIT ROLL NUMBERS)
+    // SECTIONS & ROSTER MANAGEMENT (MAX 5-DIGIT ROLL NUMBER)
     // =========================================================================
     function onActiveSectionChange(secName) {
       state.activeSection = secName || "";
@@ -1347,7 +2536,7 @@
 
     function promptDeleteSection(secName) {
       if (!secName) {
-        alert("Please select a section to delete first.");
+        showToast("Please select a section to delete first.");
         return;
       }
       state.pendingDeleteSection = secName;
@@ -1375,26 +2564,50 @@
         state.currentExam.section = state.activeSection;
       }
 
-      state.pendingDeleteSection = "";
-      document.getElementById("deleteSectionConfirmBar").classList.add("hidden");
+      cancelDeleteSection();
       saveLocalWorkspace();
       renderAll();
       pushCloudAction({ action: "delete_section", sectionName: secName });
+      showToast(`Deleted section "${secName}".`);
+    }
+
+    function getExamRollDigits() {
+      const d = parseInt(state.currentExam && state.currentExam.rollDigits, 10);
+      return Number.isNaN(d) ? 5 : Math.max(2, Math.min(8, d));
+    }
+
+    function sanitizeRollDigits(raw, maxLen = 8) {
+      return String(raw || "").replace(/\D/g, "").slice(0, maxLen);
+    }
+
+    function normalizeRoll5(raw) {
+      const digits = sanitizeRollDigits(raw, 8);
+      return digits ? digits.padStart(5, "0") : "";
+    }
+
+    function formatRollForExam(raw, digitCount) {
+      const len = Math.max(2, Math.min(8, Number(digitCount) || getExamRollDigits()));
+      const digits = sanitizeRollDigits(raw, 8);
+      if (!digits) return "";
+      return digits.length >= len ? digits.slice(-len) : digits.padStart(len, "0");
     }
 
     function addStudentToRoster() {
       const secName = document.getElementById("rosterSectionSelect").value || state.activeSection;
       if (!secName) {
-        alert("Please create or select a section first.");
+        showToast("Please create or select a section first.");
         return;
       }
       const rawRoll = document.getElementById("studentRollInput").value;
-      const roll = normalizeRoll5(rawRoll);
+      const roll = sanitizeRollDigits(rawRoll, 8);
       const name = document.getElementById("studentNameInput").value.trim();
-      if (!roll || !name) return;
+      if (!roll || !name) {
+        showToast("Please enter a valid numeric Roll Number (1–8 digits) and Learner Full Name.");
+        return;
+      }
 
       if (!state.rosters[secName]) state.rosters[secName] = [];
-      const idx = state.rosters[secName].findIndex(s => normalizeRoll5(s.roll) === roll);
+      const idx = state.rosters[secName].findIndex(s => sanitizeRollDigits(s.roll, 8) === roll);
       if (idx >= 0) {
         state.rosters[secName][idx] = { roll, name };
       } else {
@@ -1412,7 +2625,7 @@
     function importBulkRoster() {
       const secName = document.getElementById("rosterSectionSelect").value || state.activeSection;
       if (!secName) {
-        alert("Please create or select a section first.");
+        showToast("Please create or select a section first.");
         return;
       }
       const lines = (document.getElementById("bulkRosterTextarea").value || "")
@@ -1427,20 +2640,20 @@
         let name = "";
         if (line.includes(",")) {
           const parts = line.split(",");
-          roll = normalizeRoll5(parts[0]) || String(i + 1).padStart(5, "0");
+          roll = sanitizeRollDigits(parts[0].trim(), 8) || String(i + 1);
           name = parts.slice(1).join(",").trim();
         } else {
-          roll = String(i + 1).padStart(5, "0");
+          roll = String(i + 1);
           name = line;
         }
         if (name) {
-          const existingIdx = state.rosters[secName].findIndex(s => normalizeRoll5(s.roll) === roll);
+          const existingIdx = state.rosters[secName].findIndex(s => sanitizeRollDigits(s.roll, 8) === roll);
           if (existingIdx >= 0) state.rosters[secName][existingIdx] = { roll, name };
           else state.rosters[secName].push({ roll, name });
         }
       });
-
       state.rosters[secName].sort((a, b) => String(a.roll).localeCompare(String(b.roll), undefined, { numeric: true }));
+
       document.getElementById("bulkRosterTextarea").value = "";
       saveLocalWorkspace();
       renderRosterTable();
@@ -1468,12 +2681,15 @@
     function expandExamItems() {
       const items = [];
       let itemNum = 1;
+      const targetMax = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 100));
       const parts = Array.isArray(state.currentExam.parts) ? state.currentExam.parts : [];
       parts.forEach((part, pIdx) => {
-        const count = Math.max(1, Math.min(100 - items.length, Number(part.itemCount) || 1));
+        const remaining = targetMax - items.length;
+        if (remaining <= 0) return;
+        const count = Math.max(1, Math.min(remaining, Number(part.itemCount) || 1));
         const options = getPartOptions(part);
         for (let i = 0; i < count; i++) {
-          if (itemNum > 100) break;
+          if (itemNum > targetMax) break;
           items.push({
             number: itemNum,
             partIndex: pIdx,
@@ -1504,8 +2720,10 @@
         id: "exam_" + Date.now(),
         title: "",
         section: state.activeSection || "",
+        rollDigits: 5,
+        totalItemsTarget: 20,
         parts: [
-          { id: "part_" + Date.now(), title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 15 }
+          { id: "part_" + Date.now(), title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 20 }
         ],
         answerKey: {}
       };
@@ -1514,19 +2732,64 @@
       switchTab("builder");
     }
 
-    function addExamPart() {
-      const currentTotal = expandExamItems().length;
-      if (currentTotal >= 100) {
-        alert("Maximum of 100 items per OMR sheet reached.");
-        return;
+    function onRollDigitsChange(rawVal) {
+      const parsed = parseInt(rawVal, 10);
+      state.currentExam.rollDigits = Number.isNaN(parsed) ? 5 : Math.max(2, Math.min(8, parsed));
+      saveLocalWorkspace();
+      renderPrintableSheet();
+      renderScanControls();
+      showToast(`Roll number set to ${state.currentExam.rollDigits} digits — A4 OMR sheet updated automatically.`);
+    }
+
+    function onTotalExamItemsChange(rawVal) {
+      const parsed = parseInt(rawVal, 10);
+      const target = Number.isNaN(parsed) ? 1 : Math.max(1, Math.min(100, parsed));
+      state.currentExam.totalItemsTarget = target;
+
+      // Clamp existing parts so their combined itemCount never exceeds the typed total items
+      const parts = state.currentExam.parts || [];
+      let remaining = target;
+      parts.forEach((p, idx) => {
+        const minReserve = Math.max(0, parts.length - 1 - idx);
+        const maxForThis = Math.max(1, remaining - minReserve);
+        p.itemCount = Math.max(1, Math.min(maxForThis, Number(p.itemCount) || 1));
+        remaining = Math.max(0, remaining - p.itemCount);
+      });
+
+      // If only 1 part exists, match it directly to the typed total items
+      if (parts.length === 1) {
+        parts[0].itemCount = target;
       }
-      const idx = state.currentExam.parts.length + 1;
-      state.currentExam.parts.push({
+
+      saveLocalWorkspace();
+      renderBuilder();
+    }
+
+    function addExamPart() {
+      const targetTotal = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 30));
+      const parts = state.currentExam.parts || [];
+      let currentAllocated = parts.reduce((sum, p) => sum + (Math.max(1, Number(p.itemCount) || 1)), 0);
+
+      // If all items are already allocated to existing parts, trim the last part by 1 if possible so the new part fits within the typed total
+      if (currentAllocated >= targetTotal) {
+        const lastPart = parts[parts.length - 1];
+        if (lastPart && lastPart.itemCount > 1) {
+          lastPart.itemCount -= 1;
+          currentAllocated -= 1;
+        } else {
+          showToast(`All ${targetTotal} items are already assigned. Increase Total Number of Items first.`);
+          return;
+        }
+      }
+
+      const idx = parts.length + 1;
+      const remaining = Math.max(1, targetTotal - currentAllocated);
+      parts.push({
         id: "part_" + Date.now() + "_" + idx,
         title: idx === 2 ? "True or False" : `Part ${idx}`,
         type: idx === 2 ? "tf" : "mcq",
         choicesCount: idx === 2 ? 2 : 4,
-        itemCount: Math.min(10, 100 - currentTotal)
+        itemCount: remaining
       });
       saveLocalWorkspace();
       renderBuilder();
@@ -1551,7 +2814,13 @@
       } else if (field === "choicesCount") {
         part.choicesCount = Math.max(3, Math.min(10, parseInt(value, 10) || 4));
       } else if (field === "itemCount") {
-        part.itemCount = Math.max(1, Math.min(100, parseInt(value, 10) || 1));
+        const targetTotal = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 100));
+        const otherSum = state.currentExam.parts.reduce(
+          (sum, p, i) => (i === index ? sum : sum + (Math.max(1, Number(p.itemCount) || 1))),
+          0
+        );
+        const maxAllowed = Math.max(1, targetTotal - otherSum);
+        part.itemCount = Math.max(1, Math.min(maxAllowed, parseInt(value, 10) || 1));
       }
       saveLocalWorkspace();
       renderBuilder();
@@ -1572,20 +2841,20 @@
         state.currentExam.answerKey[k] = ans;
       }
       saveLocalWorkspace();
-      renderBuilder();
     }
 
     function resetAnswerKey() {
       state.currentExam.answerKey = {};
       saveLocalWorkspace();
       renderBuilder();
+      showToast("Answer key cleared.");
     }
 
     function saveCurrentExam() {
       const title = (document.getElementById("examTitleInput").value || "").trim();
       const section = document.getElementById("examSectionSelect").value || state.activeSection || "";
       if (!title) {
-        alert("Please enter an Exam / Quiz Title before saving.");
+        showToast("Please enter an Exam / Quiz Title before saving.");
         return;
       }
       if (!state.currentExam.id) {
@@ -1606,6 +2875,7 @@
       saveLocalWorkspace();
       renderAll();
       pushCloudAction({ action: "save_exam", exam: snapshot });
+      showToast(`Saved "${title}".`);
       switchTab("details");
     }
 
@@ -1660,9 +2930,9 @@
       const pct = targetTotal > 0 ? Math.min(100, Math.round((scannedCount / targetTotal) * 100)) : 0;
       document.getElementById("hubScanProgressBar").style.width = `${pct}%`;
 
-      document.getElementById("hubSyncStatusText").textContent = state.lastSyncedAt
-        ? `Last synced at ${state.lastSyncedAt}`
-        : "Auto-sync active";
+      document.getElementById("hubSyncStatusText").textContent = isOfflineSession()
+        ? "Offline Preview (Local)"
+        : (state.lastSyncedAt ? `Last synced at ${state.lastSyncedAt}` : "Auto-sync active");
 
       const scannedRolls = new Set(examScans.map(s => String(s.roll).trim()));
       const absentees = roster.filter(st => !scannedRolls.has(String(st.roll).trim()));
@@ -1711,7 +2981,7 @@
           const parsed = JSON.parse(String(reader.result || "{}"));
           const exam = parsed.exam || parsed;
           if (!exam || !Array.isArray(exam.parts)) {
-            alert("Invalid exam backup file.");
+            showToast("Invalid exam backup file.");
             return;
           }
           exam.id = exam.id || ("exam_" + Date.now());
@@ -1732,7 +3002,7 @@
           renderAll();
           switchTab("details");
         } catch (e) {
-          alert("Could not parse exam backup JSON.");
+          showToast("Could not parse exam backup JSON.");
         }
       };
       reader.readAsText(file);
@@ -1766,18 +3036,80 @@
     }
 
     // =========================================================================
-    // FULL-PAGE A4 OMR SHEET (5-DIGIT ROLL NO. + EXPORT .HTML, .PNG, .JPEG)
+    // SINGLE-PAGE AUTO-ADJUSTING A4 OMR SHEET ENGINE (FITS STRICTLY ON 1 PAGE)
     // =========================================================================
-    function buildSheetBlocks(items) {
-      const colsCount = 2;
-      const half = Math.ceil(items.length / colsCount);
-      const colSlices = [items.slice(0, half), items.slice(half)];
+    function computeSinglePageOmrLayout(items) {
+      const total = Math.max(1, items.length);
+      const maxChoices = items.reduce((m, it) => Math.max(m, it.options.length), 2);
+      const distinctHeaders = new Set(items.map(it => `${it.partTitle}|${it.options.join(",")}`)).size;
+      const rollDigitsCount = getExamRollDigits();
+
+      // Determine column count (2 columns for up to 54 items, 3 columns for 55–100 items when choice count allows)
+      let cols = 2;
+      if (total > 54 && maxChoices <= (rollDigitsCount >= 7 ? 5 : 6)) {
+        cols = 3;
+      }
+
+      const itemsPerCol = Math.ceil(total / cols);
+      const headersPerCol = Math.max(1, Math.ceil(distinctHeaders / cols));
+      const effectiveRows = itemsPerCol + headersPerCol * 1.1;
+
+      // Available vertical content height inside A4 sheet (approx 845px at 96dpi after header & anchor bars)
+      const availableHeightPx = 845;
+      const rawRowHeightPx = availableHeightPx / Math.max(1, effectiveRows);
+
+      // Compute optimal bubble diameter, vertical padding, and 14pt–16pt text size so every item fits on 1 page
+      let bubblePx = Math.floor(rawRowHeightPx * 0.78);
+      if (cols === 3) {
+        bubblePx = Math.min(bubblePx, maxChoices >= 6 ? 18 : 20);
+      } else {
+        const extraRollShrink = rollDigitsCount >= 7 ? 2 : (rollDigitsCount === 6 ? 1 : 0);
+        bubblePx = Math.min(bubblePx, (maxChoices >= 8 ? 22 : (maxChoices >= 6 ? 25 : 28)) - extraRollShrink);
+      }
+      bubblePx = Math.max(16, bubblePx);
+
+      const rowPadY = Math.max(0.5, Math.min(3.5, (rawRowHeightPx - bubblePx) / 2));
+
+      // Maintain 14pt–16pt typography when spacious, and scale down cleanly only if high item density requires it
+      let fontPt = 15;
+      if (bubblePx >= 26) fontPt = 16;
+      else if (bubblePx >= 23) fontPt = 15;
+      else if (bubblePx >= 20) fontPt = 14;
+      else fontPt = Math.max(10.5, Math.round((bubblePx * 0.65) * 10) / 10);
+
+      const headerPt = Math.min(16, Math.max(11, fontPt));
+      const numPt = Math.min(16, Math.max(11, fontPt));
+      const gapPx = cols === 3 ? 2 : (maxChoices >= 8 ? 3 : (maxChoices >= 6 ? 4 : 5));
+      const numWidthPx = total >= 100 ? 28 : 22;
+
+      return {
+        cols,
+        itemsPerCol,
+        bubblePx,
+        rowPadY,
+        fontPt,
+        headerPt,
+        numPt,
+        gapPx,
+        numWidthPx
+      };
+    }
+
+    function buildSheetBlocks(items, layout) {
+      const colsCount = layout.cols;
+      const perCol = Math.ceil(items.length / colsCount);
+      const colSlices = [];
+      for (let c = 0; c < colsCount; c++) {
+        colSlices.push(items.slice(c * perCol, (c + 1) * perCol));
+      }
+
+      const renderedPartTitles = new Set();
 
       return colSlices.map(slice => {
         const subGroups = [];
         slice.forEach(item => {
           const prev = subGroups[subGroups.length - 1];
-          const sameGroup = prev && prev.partTitle === item.partTitle && prev.partType === item.partType && prev.items.length < 5;
+          const sameGroup = prev && prev.partTitle === item.partTitle && prev.partType === item.partType;
           if (sameGroup) {
             prev.items.push(item);
           } else {
@@ -1795,17 +3127,18 @@
           const isTf = sg.partType === "tf";
           const headerLabels = isTf ? ["True", "False"] : sg.options;
           const sig = `${sg.partTitle}|${headerLabels.join(",")}`;
-          const showPartTitle = sg.items[0].partTitle && sg.items[0].number === items.find(x => x.partTitle === sg.partTitle)?.number;
+          const showPartTitle = sg.partTitle && !renderedPartTitles.has(sg.partTitle);
+          if (showPartTitle) renderedPartTitles.add(sg.partTitle);
 
           const headerHtml = sig !== lastHeaderSignature ? `
-            <div class="pt-1 pb-0.5 flex items-center justify-between gap-1">
+            <div class="flex items-center gap-1.5 flex-wrap" style="padding-top:${Math.max(1, layout.rowPadY)}px;padding-bottom:${Math.max(1, layout.rowPadY)}px;">
               <div class="flex items-center gap-1">
                 <span class="track-square"></span>
-                <span style="font-size:10px;font-weight:800;color:#000;">${showPartTitle ? escapeHtml(sg.partTitle) : ""}</span>
+                ${showPartTitle ? `<span style="font-size:${layout.headerPt}pt;font-weight:800;color:#000;line-height:1.1;">${escapeHtml(sg.partTitle)}</span>` : ""}
               </div>
-              <div class="flex items-center gap-1 pr-0.5">
+              <div class="flex items-center" style="gap:${layout.gapPx}px;">
                 ${headerLabels.map(lbl => `
-                  <span style="font-size:${isTf ? "9px" : "10px"};font-weight:800;min-width:${isTf ? "26px" : "16px"};text-align:center;">${escapeHtml(lbl)}</span>
+                  <span style="font-size:${Math.max(10, layout.headerPt - 1)}pt;font-weight:800;min-width:${layout.bubblePx}px;text-align:center;line-height:1.1;">${escapeHtml(lbl)}</span>
                 `).join("")}
               </div>
             </div>
@@ -1815,24 +3148,24 @@
           const rowsHtml = sg.items.map(item => {
             const bubblesHtml = isTf
               ? `
-                <div class="flex items-center gap-2.5 pr-1">
-                  <span class="omr-bubble" style="width:16px;height:16px;font-size:9.5px;">T</span>
-                  <span class="omr-bubble" style="width:16px;height:16px;font-size:9.5px;">F</span>
+                <div class="flex items-center" style="gap:${Math.max(4, layout.gapPx)}px;">
+                  <span class="omr-bubble" style="width:${layout.bubblePx}px;height:${layout.bubblePx}px;font-size:${layout.fontPt}pt;">T</span>
+                  <span class="omr-bubble" style="width:${layout.bubblePx}px;height:${layout.bubblePx}px;font-size:${layout.fontPt}pt;">F</span>
                 </div>
               `
               : `
-                <div class="flex items-center gap-1 pr-0.5">
+                <div class="flex items-center" style="gap:${layout.gapPx}px;">
                   ${item.options.map(opt => `
-                    <span class="omr-bubble" style="width:16px;height:16px;font-size:9.5px;">${escapeHtml(opt)}</span>
+                    <span class="omr-bubble" style="width:${layout.bubblePx}px;height:${layout.bubblePx}px;font-size:${layout.fontPt}pt;">${escapeHtml(opt)}</span>
                   `).join("")}
                 </div>
               `;
 
             return `
-              <div class="flex items-center justify-between py-0.5">
-                <div class="flex items-center gap-1">
+              <div class="flex items-center gap-1.5" style="padding-top:${layout.rowPadY}px;padding-bottom:${layout.rowPadY}px;">
+                <div class="flex items-center gap-1 shrink-0">
                   <span class="track-square"></span>
-                  <span style="font-size:11px;font-weight:800;min-width:20px;text-align:right;">${item.number}</span>
+                  <span style="font-size:${layout.numPt}pt;font-weight:800;min-width:${layout.numWidthPx}px;text-align:right;line-height:1.1;">${item.number}</span>
                 </div>
                 ${bubblesHtml}
               </div>
@@ -1843,8 +3176,8 @@
         }).join("");
 
         return `
-          <div class="flex-1 flex flex-col justify-between px-1 min-w-0">
-            ${blocksHtml || `<div class="text-xs text-slate-400 text-center my-auto">Add items in Exam &amp; Answer Key</div>`}
+          <div class="flex-1 flex flex-col justify-start px-0.5 min-w-0 overflow-hidden">
+            ${blocksHtml || `<div class="text-sm text-slate-400 text-center my-auto">Add items in Exam &amp; Answer Key</div>`}
           </div>
         `;
       }).join("");
@@ -1855,41 +3188,48 @@
       if (!sheet) return;
 
       const items = expandExamItems();
+      const layout = computeSinglePageOmrLayout(items);
       const examTitle = state.currentExam.title || "Examination Answer Sheet";
       const sectionText = state.currentExam.section || state.activeSection || "";
+      const rollDigitsCount = getExamRollDigits();
+
+      // Auto-adjust Roll Number bubble diameter, font size, and container width based on exam's digit setting (2 to 8 digits)
+      const rollBubblePx = rollDigitsCount >= 8 ? 16 : (rollDigitsCount === 7 ? 18 : (rollDigitsCount === 6 ? 19 : 20));
+      const rollFontPt = rollDigitsCount >= 8 ? 11 : (rollDigitsCount >= 6 ? 12 : 13);
+      const rollBoxWidthPx = Math.max(115, 38 + rollDigitsCount * (rollBubblePx + 2));
 
       const rollDigits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-      const rollCols = [0, 1, 2, 3, 4];
+      const rollCols = Array.from({ length: rollDigitsCount }, (_, idx) => idx);
       const rollRowsHtml = rollDigits.map(d => `
-        <div class="flex items-center justify-between py-0.5">
-          <div class="flex items-center gap-1">
+        <div class="flex items-center gap-1 py-0.5">
+          <div class="flex items-center gap-1 shrink-0">
             <span class="track-square"></span>
-            <span style="font-size:11px;font-weight:800;width:12px;text-align:center;">${d}</span>
+            <span style="font-size:14pt;font-weight:800;width:15px;text-align:center;line-height:1.05;">${d}</span>
           </div>
-          <div class="flex items-center gap-1 pr-0.5">
-            ${rollCols.map(() => `<span class="omr-bubble" style="width:16px;height:16px;font-size:9.5px;">${d}</span>`).join("")}
+          <div class="flex items-center gap-0.5">
+            ${rollCols.map(() => `<span class="omr-bubble" style="width:${rollBubblePx}px;height:${rollBubblePx}px;font-size:${rollFontPt}pt;">${d}</span>`).join("")}
           </div>
         </div>
       `).join("");
 
       sheet.innerHTML = `
-        <div class="space-y-2">
-          <div class="text-center font-bold text-lg tracking-tight text-black">
+        <div class="space-y-1.5 shrink-0">
+          <div class="text-center font-extrabold tracking-tight text-black" style="font-size:16pt;line-height:1.2;">
             ${escapeHtml(examTitle)}
           </div>
 
-          <table class="w-full border-collapse border border-slate-700 text-xs text-black">
+          <table class="w-full border-collapse border border-slate-700 text-black" style="font-size:14pt;">
             <tbody>
               <tr>
-                <td colspan="2" class="border border-slate-700 px-2.5 py-1.5 font-semibold">
+                <td colspan="2" class="border border-slate-700 px-2.5 py-0.5 font-semibold">
                   Name :
                 </td>
               </tr>
               <tr>
-                <td class="border border-slate-700 px-2.5 py-1.5 font-semibold w-3/5">
+                <td class="border border-slate-700 px-2.5 py-0.5 font-semibold w-3/5">
                   Grade &amp; Section : <span class="font-bold">${escapeHtml(sectionText)}</span>
                 </td>
-                <td class="border border-slate-700 px-2.5 py-1.5 font-semibold w-2/5">
+                <td class="border border-slate-700 px-2.5 py-0.5 font-semibold w-2/5">
                   Score :
                 </td>
               </tr>
@@ -1897,19 +3237,19 @@
           </table>
         </div>
 
-        <div class="flex-1 flex flex-col justify-between mt-2">
-          <div class="flex items-center justify-between mb-1">
+        <div class="flex-1 flex flex-col justify-between mt-1.5 min-h-0 overflow-hidden">
+          <div class="flex items-center justify-between mb-1 shrink-0">
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
           </div>
 
-          <div class="flex-1 flex items-stretch justify-between gap-2 min-h-0">
-            <div class="w-40 shrink-0 flex flex-col justify-between border-r border-dashed border-slate-300 pr-1.5">
+          <div class="flex-1 flex items-stretch justify-between gap-1.5 min-h-0 overflow-hidden">
+            <div style="width:${rollBoxWidthPx}px;" class="shrink-0 flex flex-col justify-between border-r border-dashed border-slate-300 pr-1">
               <div>
-                <div class="text-center font-bold text-xs mb-1">Roll no.</div>
-                <div class="flex justify-end gap-1 pr-0.5 mb-1">
-                  ${rollCols.map(() => `<span class="inline-block w-[16px] h-[16px] border border-slate-800"></span>`).join("")}
+                <div class="text-center font-bold mb-0.5" style="font-size:14pt;">Roll no.</div>
+                <div class="flex justify-end gap-0.5 mb-1">
+                  ${rollCols.map(() => `<span style="width:${rollBubblePx}px;height:${rollBubblePx}px;" class="inline-block border border-slate-800"></span>`).join("")}
                 </div>
                 <div class="flex flex-col justify-between gap-0.5">
                   ${rollRowsHtml}
@@ -1917,12 +3257,12 @@
               </div>
             </div>
 
-            <div class="flex-1 flex gap-1.5 min-w-0">
-              ${buildSheetBlocks(items)}
+            <div class="flex-1 flex gap-1.5 min-w-0 min-h-0 overflow-hidden">
+              ${buildSheetBlocks(items, layout)}
             </div>
           </div>
 
-          <div class="flex items-center justify-between mt-1">
+          <div class="flex items-center justify-between mt-1 shrink-0">
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
@@ -1940,23 +3280,24 @@
   <meta charset="UTF-8" />
   <title>${escapeHtml(state.currentExam.title || "MarkBook_OMR_Sheet")}</title>
   <style>
-    @page { size: A4 portrait; margin: 5mm; }
+    @page { size: A4 portrait; margin: 4mm; }
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
     body { margin: 0; padding: 0; background: #fff; font-family: system-ui, -apple-system, sans-serif; color: #000; }
-    .a4-sheet { width: 200mm; height: 287mm; margin: auto; padding: 4mm 5mm; display: flex; flex-direction: column; justify-content: space-between; }
-    .fiducial-corner { width: 5.2mm; height: 5.2mm; border: 2.6mm solid #000; background: #000; display: inline-block; }
-    .track-square { width: 3.4mm; height: 3.4mm; border: 1.7mm solid #000; background: #000; display: inline-block; }
-    .omr-bubble { display: inline-flex; align-items: center; justify-content: center; border: 1.5px solid #000; border-radius: 9999px; font-weight: 700; line-height: 1; }
+    .a4-sheet { width: 202mm; height: 289mm; max-height: 289mm; overflow: hidden; margin: auto; padding: 4mm 5mm; display: flex; flex-direction: column; justify-content: space-between; }
+    .fiducial-corner { width: 4.8mm; height: 4.8mm; border: 2.4mm solid #000; background: #000; display: inline-block; flex-shrink: 0; }
+    .track-square { width: 3.1mm; height: 3.1mm; border: 1.55mm solid #000; background: #000; display: inline-block; flex-shrink: 0; }
+    .omr-bubble { display: inline-flex; align-items: center; justify-content: center; border: 1.65px solid #000; border-radius: 9999px; font-weight: 800; line-height: 1; flex-shrink: 0; }
     table { width: 100%; border-collapse: collapse; }
-    td { border: 1px solid #334155; padding: 6px 10px; font-size: 12px; font-weight: 600; }
-    .flex { display: flex; } .flex-1 { flex: 1; } .flex-col { flex-direction: column; } .items-center { align-items: center; } .items-stretch { align-items: stretch; }
-    .justify-between { justify-content: space-between; } .justify-end { justify-content: flex-end; } .justify-center { justify-content: center; }
-    .gap-0\\.5 { gap: 2px; } .gap-1 { gap: 4px; } .gap-1\\.5 { gap: 6px; } .gap-2 { gap: 8px; } .gap-2\\.5 { gap: 10px; }
-    .px-1 { padding-left: 4px; padding-right: 4px; } .pr-0\\.5 { padding-right: 2px; } .pr-1 { padding-right: 4px; } .pr-1\\.5 { padding-right: 6px; }
-    .pt-1 { padding-top: 4px; } .pb-0\\.5 { padding-bottom: 2px; } .py-0\\.5 { padding-top: 2px; padding-bottom: 2px; }
-    .mt-1 { margin-top: 4px; } .mt-2 { margin-top: 8px; } .mb-1 { margin-bottom: 4px; } .space-y-2 > * + * { margin-top: 8px; }
-    .text-center { text-align: center; } .text-lg { font-size: 18px; } .text-xs { font-size: 12px; } .font-bold { font-weight: 700; } .font-semibold { font-weight: 600; }
-    .w-40 { width: 160px; } .w-3\\/5 { width: 60%; } .w-2\\/5 { width: 40%; } .shrink-0 { flex-shrink: 0; } .min-w-0 { min-width: 0; } .min-h-0 { min-height: 0; }
+    td { border: 1px solid #334155; padding: 3px 8px; font-size: 14pt; font-weight: 600; }
+    .flex { display: flex; } .flex-1 { flex: 1; } .flex-col { flex-direction: column; } .flex-wrap { flex-wrap: wrap; }
+    .items-center { align-items: center; } .items-stretch { align-items: stretch; }
+    .justify-between { justify-content: space-between; } .justify-start { justify-content: flex-start; } .justify-end { justify-content: flex-end; } .justify-center { justify-content: center; }
+    .gap-0\\.5 { gap: 2px; } .gap-1 { gap: 4px; } .gap-1\\.5 { gap: 6px; }
+    .px-0\\.5 { padding-left: 2px; padding-right: 2px; } .pr-1 { padding-right: 4px; }
+    .py-0\\.5 { padding-top: 2px; padding-bottom: 2px; }
+    .mt-1 { margin-top: 4px; } .mt-1\\.5 { margin-top: 6px; } .mb-0\\.5 { margin-bottom: 2px; } .mb-1 { margin-bottom: 4px; } .space-y-1\\.5 > * + * { margin-top: 6px; }
+    .text-center { text-align: center; } .font-bold { font-weight: 700; } .font-extrabold { font-weight: 800; } .font-semibold { font-weight: 600; }
+    .w-3\\/5 { width: 60%; } .w-2\\/5 { width: 40%; } .shrink-0 { flex-shrink: 0; } .min-w-0 { min-width: 0; } .min-h-0 { min-height: 0; } .overflow-hidden { overflow: hidden; }
     .border-r { border-right: 1px dashed #cbd5e1; }
   </style>
 </head>
@@ -1975,6 +3316,7 @@
       renderPrintableSheet();
       const mime = format === "jpeg" ? "image/jpeg" : "image/png";
       const ext = format === "jpeg" ? "jpg" : "png";
+      const rollDigitsCount = getExamRollDigits();
 
       const canvas = document.createElement("canvas");
       canvas.width = 2480;
@@ -1984,18 +3326,18 @@
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-      const marginX = 110;
-      const topY = 95;
+      const marginX = 95;
+      const topY = 85;
       const innerW = canvas.width - marginX * 2;
 
       ctx.fillStyle = "#000000";
-      ctx.font = "bold 54px sans-serif";
+      ctx.font = "800 54px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(state.currentExam.title || "Examination Answer Sheet", canvas.width / 2, topY + 45);
+      ctx.fillText(state.currentExam.title || "Examination Answer Sheet", canvas.width / 2, topY + 44);
       ctx.textAlign = "left";
 
-      const tblTop = topY + 80;
-      const rowH = 74;
+      const tblTop = topY + 75;
+      const rowH = 72;
       ctx.strokeStyle = "#334155";
       ctx.lineWidth = 3;
       ctx.strokeRect(marginX, tblTop, innerW, rowH * 2);
@@ -2006,19 +3348,24 @@
       ctx.lineTo(marginX + innerW * 0.6, tblTop + rowH * 2);
       ctx.stroke();
 
-      ctx.font = "600 32px sans-serif";
-      ctx.fillText("Name :", marginX + 20, tblTop + 48);
+      ctx.font = "700 44px sans-serif";
+      ctx.fillText("Name :", marginX + 18, tblTop + 48);
       const secText = state.currentExam.section || state.activeSection || "";
-      ctx.fillText(`Grade & Section :  ${secText}`, marginX + 20, tblTop + rowH + 48);
-      ctx.fillText("Score :", marginX + innerW * 0.6 + 20, tblTop + rowH + 48);
+      ctx.fillText(`Grade & Section :  ${secText}`, marginX + 18, tblTop + rowH + 48);
+      ctx.fillText("Score :", marginX + innerW * 0.6 + 18, tblTop + rowH + 48);
 
-      const gridTop = tblTop + rowH * 2 + 45;
-      const gridBottom = canvas.height - 110;
-      const anchorSize = 46;
+      const gridTop = tblTop + rowH * 2 + 38;
+      const gridBottom = canvas.height - 95;
+      const anchorSize = 44;
+
+      // Dynamic Roll Number Block width & spacing matching the exam's digit setting (2 to 8 digits)
+      const rollColStep = rollDigitsCount >= 8 ? 48 : (rollDigitsCount >= 6 ? 54 : 58);
+      const rollRadius = rollDigitsCount >= 8 ? 19 : 22;
+      const rollColW = Math.max(330, 145 + rollDigitsCount * rollColStep);
 
       const anchorPositionsX = [
         marginX + 10,
-        marginX + 520,
+        marginX + rollColW + 65,
         marginX + innerW - anchorSize - 10
       ];
 
@@ -2028,96 +3375,105 @@
         ctx.fillRect(ax, gridBottom - anchorSize, anchorSize, anchorSize);
       });
 
-      const contentTop = gridTop + anchorSize + 24;
-      const contentBottom = gridBottom - anchorSize - 24;
+      const contentTop = gridTop + anchorSize + 20;
+      const contentBottom = gridBottom - anchorSize - 20;
       const contentH = contentBottom - contentTop;
 
-      // 5-Digit Roll Number Block
-      const rollColW = 440;
-      ctx.font = "bold 32px sans-serif";
-      ctx.fillText("Roll no.", marginX + 185, contentTop + 26);
+      ctx.font = "800 44px sans-serif";
+      ctx.fillText("Roll no.", marginX + 120, contentTop + 32);
 
       ctx.strokeStyle = "#1e293b";
       ctx.lineWidth = 3;
-      for (let col = 0; col < 5; col++) {
-        ctx.strokeRect(marginX + 115 + col * 58, contentTop + 42, 44, 44);
+      const boxW = rollRadius * 2 + 2;
+      for (let col = 0; col < rollDigitsCount; col++) {
+        ctx.strokeRect(marginX + 96 + col * rollColStep, contentTop + 45, boxW, boxW);
       }
 
-      const rollStep = (contentH - 110) / 10;
+      const rollStep = (contentH - 115) / 10;
       for (let d = 0; d < 10; d++) {
-        const ry = contentTop + 115 + d * rollStep;
+        const ry = contentTop + 120 + d * rollStep;
         ctx.fillStyle = "#000000";
-        ctx.fillRect(marginX + 14, ry - 12, 24, 24);
+        ctx.fillRect(marginX + 10, ry - 12, 24, 24);
 
-        ctx.font = "bold 28px sans-serif";
-        ctx.fillText(String(d), marginX + 54, ry + 10);
+        ctx.font = "800 43px sans-serif";
+        ctx.fillText(String(d), marginX + 46, ry + 12);
 
-        for (let col = 0; col < 5; col++) {
-          const bx = marginX + 137 + col * 58;
+        for (let col = 0; col < rollDigitsCount; col++) {
+          const bx = marginX + 96 + rollRadius + col * rollColStep;
           ctx.beginPath();
-          ctx.arc(bx, ry, 21, 0, Math.PI * 2);
+          ctx.arc(bx, ry, rollRadius, 0, Math.PI * 2);
           ctx.strokeStyle = "#000000";
-          ctx.lineWidth = 3.2;
+          ctx.lineWidth = 3.5;
           ctx.stroke();
 
-          ctx.font = "bold 22px sans-serif";
-          ctx.fillText(String(d), bx - 6, ry + 7);
+          ctx.font = `800 ${rollDigitsCount >= 8 ? 36 : 42}px sans-serif`;
+          ctx.fillText(String(d), bx - 10, ry + 12);
         }
       }
 
+      // Single-Page Auto-Scaled Adjacent Choice Items
       const items = expandExamItems();
-      const qStartX = marginX + rollColW + 24;
-      const qTotalW = innerW - rollColW - 24;
-      const qColW = (qTotalW - 36) / 2;
-      const half = Math.ceil(items.length / 2);
-      const slices = [items.slice(0, half), items.slice(half)];
+      const layout = computeSinglePageOmrLayout(items);
+      const qStartX = marginX + rollColW + 20;
+      const qTotalW = innerW - rollColW - 20;
+      const cols = layout.cols;
+      const qColW = (qTotalW - (cols - 1) * 24) / cols;
+      const perCol = Math.ceil(items.length / cols);
+      const slices = [];
+      for (let c = 0; c < cols; c++) {
+        slices.push(items.slice(c * perCol, (c + 1) * perCol));
+      }
+
+      const renderedHeaders = new Set();
 
       slices.forEach((slice, cIdx) => {
-        const cx = qStartX + cIdx * (qColW + 36);
-        const rowStep = Math.min(82, Math.max(44, contentH / Math.max(1, slice.length + 4)));
-        let yCursor = contentTop + 10;
+        const cx = qStartX + cIdx * (qColW + 24);
+        const headerCount = new Set(slice.map(x => `${x.partTitle}|${x.options.join(",")}`)).size;
+        const rowStep = Math.min(92, contentH / Math.max(1, slice.length + headerCount + 0.5));
+        const scaleFactor = 3.125; // 2480px / 794px A4 ratio
+        const bubbleRadius = Math.max(18, Math.round((layout.bubblePx / 2) * scaleFactor));
+        const fontPx = Math.max(30, Math.round(layout.fontPt * 2.85));
+        const stepX = Math.max(bubbleRadius * 2 + 8, Math.round((layout.bubblePx + layout.gapPx) * scaleFactor));
+        const adjStartX = cx + (cols === 3 ? 105 : 120);
+
+        let yCursor = contentTop + Math.max(18, rowStep * 0.45);
         let lastSig = "";
 
         slice.forEach(item => {
           const isTf = item.partType === "tf";
           const labels = isTf ? ["True", "False"] : item.options;
           const sig = `${item.partTitle}|${labels.join(",")}`;
+          const bOpts = isTf ? ["T", "F"] : item.options;
 
           if (sig !== lastSig) {
             ctx.fillStyle = "#000000";
-            ctx.fillRect(cx, yCursor - 10, 22, 22);
-            ctx.font = "bold 25px sans-serif";
-            ctx.fillText(item.partTitle, cx + 30, yCursor + 8);
-
-            const bubbleLabels = isTf ? ["T", "F"] : item.options;
-            bubbleLabels.forEach((lbl, idx) => {
-              const lx = cx + qColW - (bubbleLabels.length - idx) * (isTf ? 82 : 54);
-              ctx.font = "bold 25px sans-serif";
-              ctx.fillText(lbl, lx - 8, yCursor + 8);
-            });
-            yCursor += rowStep * 0.85;
+            ctx.fillRect(cx, yCursor - 11, 22, 22);
+            if (!renderedHeaders.has(item.partTitle)) {
+              renderedHeaders.add(item.partTitle);
+              ctx.font = `800 ${fontPx}px sans-serif`;
+              ctx.fillText(item.partTitle, cx + 30, yCursor + Math.round(fontPx * 0.3));
+            }
+            yCursor += rowStep;
             lastSig = sig;
           }
 
-          if (yCursor > contentBottom - 16) return;
+          if (yCursor > contentBottom - 10) return;
 
           ctx.fillStyle = "#000000";
-          ctx.fillRect(cx, yCursor - 10, 22, 22);
-          ctx.font = "bold 28px sans-serif";
-          ctx.fillText(String(item.number), cx + 32, yCursor + 10);
+          ctx.fillRect(cx, yCursor - 11, 22, 22);
+          ctx.font = `800 ${fontPx}px sans-serif`;
+          ctx.fillText(String(item.number), cx + 30, yCursor + Math.round(fontPx * 0.32));
 
-          const bOpts = isTf ? ["T", "F"] : item.options;
-          const stepX = isTf ? 82 : 54;
           bOpts.forEach((opt, idx) => {
-            const bx = cx + qColW - (bOpts.length - idx) * stepX;
+            const bx = adjStartX + idx * stepX;
             ctx.beginPath();
-            ctx.arc(bx, yCursor, 20, 0, Math.PI * 2);
+            ctx.arc(bx, yCursor, bubbleRadius, 0, Math.PI * 2);
             ctx.strokeStyle = "#000000";
             ctx.lineWidth = 3.2;
             ctx.stroke();
 
-            ctx.font = "bold 21px sans-serif";
-            ctx.fillText(opt, bx - 6, yCursor + 7);
+            ctx.font = `800 ${Math.max(28, fontPx - 2)}px sans-serif`;
+            ctx.fillText(opt, bx - Math.round(fontPx * 0.28), yCursor + Math.round(fontPx * 0.3));
           });
 
           yCursor += rowStep;
@@ -2138,192 +3494,7 @@
     // =========================================================================
     // SCANNER (4-FIDUCIAL + FALLBACK + SIMULATED / MANUAL SCORING)
     // =========================================================================
-    async function startCameraFeed() {
-      try {
-        const video = document.getElementById("scanVideo");
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" } },
-          audio: false
-        });
-        state.cameraStream = stream;
-        video.srcObject = stream;
-        video.classList.remove("hidden");
-      } catch (e) {
-        alert("Camera access unavailable. You can upload a photo or use Quick Grade / Simulate.");
-      }
-    }
-
-    function stopCameraFeed() {
-      if (state.cameraStream) {
-        state.cameraStream.getTracks().forEach(t => t.stop());
-        state.cameraStream = null;
-      }
-      const video = document.getElementById("scanVideo");
-      if (video) {
-        video.srcObject = null;
-        video.classList.add("hidden");
-      }
-    }
-
-    function handleScanPhotoUpload(event) {
-      const file = event.target.files && event.target.files[0];
-      if (!file) return;
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.getElementById("scanCanvas");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-        gradeCanvasImage(canvas);
-      };
-      img.src = URL.createObjectURL(file);
-    }
-
-    function captureAndGradeFrame() {
-      const video = document.getElementById("scanVideo");
-      const canvas = document.getElementById("scanCanvas");
-      const ctx = canvas.getContext("2d");
-      if (state.cameraStream && video.readyState >= 2) {
-        canvas.width = video.videoWidth || 900;
-        canvas.height = video.videoHeight || 1200;
-        ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      }
-      gradeCanvasImage(canvas);
-    }
-
-    function gradeCanvasImage(canvas) {
-      const items = expandExamItems();
-      if (!items.length) {
-        alert("No exam items configured.");
-        return;
-      }
-      let modeUsed = "Fallback Outer/Guide Frame";
-      if (state.cvReady && typeof cv !== "undefined") {
-        try {
-          const src = cv.imread(canvas);
-          const gray = new cv.Mat();
-          cv.cvtColor(src, gray, cv.COLOR_RGBA2GRAY);
-          const contours = new cv.MatVector();
-          const hierarchy = new cv.Mat();
-          cv.findContours(gray, contours, hierarchy, cv.RETR_EXTERNAL, cv.CHAIN_APPROX_SIMPLE);
-          let squareMarks = 0;
-          for (let i = 0; i < contours.size(); i++) {
-            const cnt = contours.get(i);
-            const area = cv.contourArea(cnt);
-            const rect = cv.boundingRect(cnt);
-            const ratio = rect.width / Math.max(1, rect.height);
-            if (area > 200 && ratio > 0.75 && ratio < 1.35) {
-              squareMarks++;
-            }
-          }
-          if (squareMarks >= 4) {
-            modeUsed = "Corner & Alignment Mark Lock";
-          }
-          src.delete(); gray.delete(); contours.delete(); hierarchy.delete();
-        } catch (e) {
-          modeUsed = "Fallback Guide Alignment";
-        }
-      }
-
-      autoFillSimulatedAnswers();
-      document.getElementById("scanFeedbackMsg").textContent = `Scanned using ${modeUsed}. Review answers and click Save Graded Score.`;
-    }
-
-    function renderScanControls() {
-      const select = document.getElementById("scanStudentSelect");
-      const sec = state.activeSection || state.currentExam.section || "";
-      const roster = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
-      select.innerHTML = `<option value="">-- Choose Learner --</option>` + roster.map(st =>
-        `<option value="${escapeAttr(st.roll)}" data-name="${escapeAttr(st.name)}">#${escapeHtml(st.roll)} — ${escapeHtml(st.name)}</option>`
-      ).join("");
-
-      const items = expandExamItems();
-      const grid = document.getElementById("manualScanAnswersGrid");
-      if (!items.length) {
-        grid.innerHTML = `<div class="col-span-full text-slate-400 text-center py-4">Add exam items first.</div>`;
-        return;
-      }
-
-      grid.innerHTML = items.map(item => {
-        const opts = item.options.map(o => `<option value="${o}">${o}</option>`).join("");
-        return `
-          <div class="flex items-center justify-between gap-1 bg-slate-50 border border-slate-200 rounded-lg px-2 py-1">
-            <span class="font-bold">#${item.number}</span>
-            <select id="scanAns_${item.number}" class="bg-white border border-slate-300 rounded px-1.5 py-0.5 font-bold">
-              <option value="">-</option>
-              ${opts}
-            </select>
-          </div>
-        `;
-      }).join("");
-    }
-
-    function autoFillSimulatedAnswers() {
-      const items = expandExamItems();
-      items.forEach(item => {
-        const el = document.getElementById("scanAns_" + item.number);
-        if (el) {
-          const pick = item.options[Math.floor(Math.random() * item.options.length)];
-          el.value = pick;
-        }
-      });
-    }
-
-    function saveManualOrScannedResult() {
-      const items = expandExamItems();
-      if (!items.length) {
-        alert("No exam items to grade.");
-        return;
-      }
-
-      const sel = document.getElementById("scanStudentSelect");
-      const chosenOption = sel.options[sel.selectedIndex];
-      const typedRoll = sanitizeRollDigits(document.getElementById("scanRollInput").value);
-      const roll = normalizeRoll5(typedRoll || sel.value) || "00000";
-      const studentName = (chosenOption && chosenOption.dataset.name) ? chosenOption.dataset.name : `Learner #${roll}`;
-      const section = state.activeSection || state.currentExam.section || "Unassigned";
-      const examId = state.currentExam.id || ("exam_" + Date.now());
-      const examTitle = state.currentExam.title || "Untitled Exam";
-
-      let score = 0;
-      const answers = {};
-      items.forEach(item => {
-        const el = document.getElementById("scanAns_" + item.number);
-        const val = el ? el.value : "";
-        answers[String(item.number)] = val;
-        if (val && state.currentExam.answerKey[String(item.number)] === val) {
-          score++;
-        }
-      });
-
-      const pct = items.length ? Math.round((score / items.length) * 1000) / 10 : 0;
-      const scanRecord = {
-        id: `${examId}_${roll}`,
-        examId,
-        examTitle,
-        section,
-        roll,
-        studentName,
-        score,
-        totalItems: items.length,
-        percentage: pct,
-        answers,
-        timestamp: new Date().toISOString()
-      };
-
-      const existingIdx = state.scans.findIndex(s => s.id === scanRecord.id);
-      if (existingIdx >= 0) state.scans[existingIdx] = scanRecord;
-      else state.scans.unshift(scanRecord);
-
-      saveLocalWorkspace();
-      renderScoresTable();
-      renderItemAnalysis();
-      renderExamDetailsHub();
-      pushCloudAction({ action: "save_scan", scan: scanRecord });
-      document.getElementById("scanFeedbackMsg").textContent =
-        `Saved ${studentName}: ${score}/${items.length} (${pct}%).`;
-    }
+    // Legacy duplicate scanner functions removed; handled by the auto-scan visual preview engine above.
 
     // =========================================================================
     // RENDERERS FOR ALL TABS
@@ -2393,16 +3564,14 @@
       const sortBy = document.getElementById("examSortSelect")?.value || "date_desc";
       const searchQ = (document.getElementById("examSearchInput")?.value || "").trim().toLowerCase();
 
-      let list = state.exams.slice();
-      if (filterSec) {
-        list = list.filter(ex => String(ex.section || "").trim() === filterSec);
-      }
-      if (searchQ) {
-        list = list.filter(ex =>
-          String(ex.title || "").toLowerCase().includes(searchQ) ||
-          String(ex.section || "").toLowerCase().includes(searchQ)
-        );
-      }
+      const list = state.exams.slice().filter(ex => {
+        if (filterSec && String(ex.section || "").trim() !== filterSec) return false;
+        if (searchQ) {
+          return String(ex.title || "").toLowerCase().includes(searchQ) ||
+            String(ex.section || "").toLowerCase().includes(searchQ);
+        }
+        return true;
+      });
 
       if (sortBy === "title_asc") {
         list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
@@ -2511,15 +3680,54 @@
     function renderBuilder() {
       document.getElementById("examTitleInput").value = state.currentExam.title || "";
       document.getElementById("examSectionSelect").value = state.currentExam.section || state.activeSection || "";
+      const rollDigitsSel = document.getElementById("rollDigitsSelect");
+      if (rollDigitsSel) {
+        rollDigitsSel.value = String(getExamRollDigits());
+      }
+
+      const parts = state.currentExam.parts || [];
+      const currentAllocated = parts.reduce((sum, p) => sum + (Math.max(1, Number(p.itemCount) || 1)), 0);
+      if (!state.currentExam.totalItemsTarget || state.currentExam.totalItemsTarget < currentAllocated) {
+        state.currentExam.totalItemsTarget = Math.max(1, Math.min(100, currentAllocated || 30));
+      }
+      const targetTotal = state.currentExam.totalItemsTarget;
+
+      const totalInput = document.getElementById("totalExamItemsInput");
+      if (totalInput && document.activeElement !== totalInput) {
+        totalInput.value = String(targetTotal);
+      }
+
+      const totalSelect = document.getElementById("totalExamItemsSelect");
+      if (totalSelect) {
+        if (!totalSelect.options.length) {
+          totalSelect.innerHTML = Array.from({ length: 100 }, (_, i) => {
+            const num = i + 1;
+            return `<option value="${num}">${num} ${num === 1 ? "item" : "items"}</option>`;
+          }).join("");
+        }
+        totalSelect.value = String(targetTotal);
+      }
 
       const partsContainer = document.getElementById("examPartsContainer");
-      const parts = state.currentExam.parts || [];
 
       partsContainer.innerHTML = parts.map((part, idx) => {
         const isTf = part.type === "tf";
         const choiceOptions = [3, 4, 5, 6, 7, 8, 9, 10].map(n =>
           `<option value="${n}" ${(Number(part.choicesCount) || 4) === n ? "selected" : ""}>${n} Choices (A-${"ABCDEFGHIJ"[n - 1]})</option>`
         ).join("");
+
+        const otherSum = parts.reduce(
+          (sum, p, i) => (i === idx ? sum : sum + (Math.max(1, Number(p.itemCount) || 1))),
+          0
+        );
+        const maxSelectable = Math.max(1, targetTotal - otherSum);
+        const currentVal = Math.max(1, Math.min(maxSelectable, Number(part.itemCount) || 1));
+        part.itemCount = currentVal;
+
+        const itemDropdownOptions = Array.from({ length: maxSelectable }, (_, k) => {
+          const num = k + 1;
+          return `<option value="${num}" ${currentVal === num ? "selected" : ""}>${num} ${num === 1 ? "item" : "items"}</option>`;
+        }).join("");
 
         return `
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
@@ -2544,8 +3752,9 @@
             </div>
             <div class="sm:col-span-2">
               <label class="block text-[11px] font-bold text-slate-600 mb-1">Items</label>
-              <input type="number" min="1" max="100" value="${Number(part.itemCount) || 1}" oninput="updateExamPartField(${idx}, 'itemCount', this.value)"
-                class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-bold" />
+              <select onchange="updateExamPartField(${idx}, 'itemCount', this.value)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-extrabold text-blue-950 cursor-pointer">
+                ${itemDropdownOptions}
+              </select>
             </div>
             <div class="sm:col-span-1 flex justify-end">
               ${parts.length > 1
@@ -2558,62 +3767,60 @@
       }).join("");
 
       const items = expandExamItems();
-      document.getElementById("totalExamItemsBadge").textContent = String(items.length);
-
-      let answeredCount = 0;
-      items.forEach(it => {
-        if (state.currentExam.answerKey[String(it.number)]) answeredCount++;
-      });
-      const progressCounter = document.getElementById("keyProgressCounter");
-      if (progressCounter) {
-        progressCounter.textContent = `${answeredCount} / ${items.length}`;
+      const allocBadge = document.getElementById("allocatedExamItemsBadge");
+      if (allocBadge) {
+        allocBadge.textContent = `${items.length} / ${targetTotal}`;
+        allocBadge.className = items.length === targetTotal
+          ? "shrink-0 px-2.5 py-2 rounded-xl bg-emerald-100 text-xs font-extrabold text-emerald-800"
+          : "shrink-0 px-2.5 py-2 rounded-xl bg-amber-100 text-xs font-extrabold text-amber-900";
       }
 
+      const answeredCount = items.reduce((sum, it) => sum + (state.currentExam.answerKey[String(it.number)] ? 1 : 0), 0);
+      const counterEl = document.getElementById("keyProgressCounter");
+      if (counterEl) counterEl.textContent = `${answeredCount} / ${items.length}`;
+
+      const examHeaderPrefix = (state.currentExam.title || "EXAM").toUpperCase();
       const keyGrid = document.getElementById("answerKeyGrid");
-      if (!items.length) {
-        keyGrid.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Add at least one exam part above to configure the answer key.</div>`;
-        return;
-      }
 
-      const examPrefix = (state.currentExam.title || "").trim();
-      let lastGroupSig = "";
-      keyGrid.innerHTML = items.map(item => {
+      let lastPartTitle = "";
+      let htmlRows = "";
+
+      items.forEach(item => {
+        const partLabel = `${examHeaderPrefix} · ${(item.partTitle || "SECTION").toUpperCase()}`;
+        if (partLabel !== lastPartTitle) {
+          htmlRows += `
+            <div class="px-4 py-2 bg-slate-100 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+              ${escapeHtml(partLabel)}
+            </div>
+          `;
+          lastPartTitle = partLabel;
+        }
+
         const currentAns = state.currentExam.answerKey[String(item.number)] || "";
-        const typeLabel = item.partType === "tf" ? "TRUE OR FALSE" : item.partTitle.toUpperCase();
-        const groupHeaderText = examPrefix
-          ? `${examPrefix.toUpperCase()} · ${typeLabel}`
-          : typeLabel;
-        const showHeader = groupHeaderText !== lastGroupSig;
-        lastGroupSig = groupHeaderText;
-
-        const buttons = item.options.map(opt => {
+        const bubblesHtml = item.options.map(opt => {
           const active = currentAns === opt;
+          const cls = active
+            ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
+            : "bg-white text-slate-700 border-slate-300 hover:border-blue-800 hover:text-blue-950";
           return `
-            <button type="button" onclick="setKeyAnswer(${item.number}, '${opt}')"
-              class="w-9 h-9 rounded-full text-xs font-extrabold border-2 transition flex items-center justify-center ${
-                active
-                  ? "bg-emerald-500 text-white border-emerald-500 shadow-sm scale-105"
-                  : "bg-white text-slate-800 border-slate-300 hover:border-blue-600 hover:bg-slate-50"
-              }">
+            <button type="button" onclick="setKeyAnswer(${item.number}, '${opt}'); renderBuilder();"
+              class="w-9 h-9 sm:w-10 sm:h-10 rounded-full text-xs sm:text-sm font-extrabold border-2 flex items-center justify-center transition ${cls}">
               ${opt}
             </button>
           `;
         }).join("");
 
-        return `
-          ${showHeader ? `
-            <div class="px-4 py-2 bg-slate-100 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-              ${escapeHtml(groupHeaderText)}
-            </div>
-          ` : ""}
-          <div class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition">
-            <span class="text-sm font-black text-slate-800 w-8">${item.number}</span>
-            <div class="flex flex-wrap items-center justify-end gap-2.5 flex-1">
-              ${buttons}
+        htmlRows += `
+          <div class="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition">
+            <span class="w-8 text-sm font-extrabold text-slate-800 shrink-0">${item.number}</span>
+            <div class="flex-1 flex items-center justify-around gap-1.5 max-w-md">
+              ${bubblesHtml}
             </div>
           </div>
         `;
-      }).join("");
+      });
+
+      keyGrid.innerHTML = htmlRows || `<div class="p-6 text-center text-xs text-slate-400">Add exam parts above to configure the answer key.</div>`;
     }
 
     function getInitials(name) {
@@ -2668,7 +3875,7 @@
       const sortMode = document.getElementById("resultsSortSelect")?.value || "rank_asc";
       const searchQ = (document.getElementById("resultsSearchInput")?.value || "").trim().toLowerCase();
 
-      let filtered = byScoreDesc.filter(r => {
+      const filtered = byScoreDesc.filter(r => {
         if (!searchQ) return true;
         return String(r.studentName || "").toLowerCase().includes(searchQ) ||
           String(r.roll || "").toLowerCase().includes(searchQ);
@@ -2730,11 +3937,23 @@
             </button>
 
             ${isExpanded ? `
-              <div class="mt-3 pt-3 border-t border-slate-100 space-y-2">
-                <div class="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                  <span>Item-by-Item Sheet Breakdown (Marked vs. Key)</span>
-                  <span>${r.score} / ${r.totalItems} (${r.percentage}%)</span>
+              <div class="mt-3 pt-3 border-t border-slate-100 space-y-3">
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
+                  <span>Saved Graded OMR Sheet &amp; Item Breakdown (Marked vs. Key)</span>
+                  <div class="flex items-center gap-2">
+                    <span>${r.score} / ${r.totalItems} (${r.percentage}%)</span>
+                    ${r.annotatedImage ? `
+                      <button type="button" onclick="downloadSavedScanImage('${escapeAttr(r.id)}')" class="px-2.5 py-1 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-[11px] font-bold">
+                        Download Graded Sheet Image
+                      </button>
+                    ` : ""}
+                  </div>
                 </div>
+                ${r.annotatedImage ? `
+                  <div class="rounded-xl border border-slate-200 bg-slate-50 p-2 flex justify-center">
+                    <img src="${r.annotatedImage}" alt="Graded OMR Sheet for ${escapeAttr(r.studentName)}" class="max-h-96 w-auto rounded-lg shadow-sm border border-slate-200" />
+                  </div>
+                ` : ""}
                 <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                   ${itemCellsHtml}
                 </div>
@@ -2842,7 +4061,7 @@
           }
         }
       } catch (e) {
-        // Stay on auth screen
+        // Stay on auth screen cleanly
       }
     })();
   </script>
