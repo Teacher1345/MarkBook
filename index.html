@@ -31,8 +31,17 @@
       auth: null,
       user: null,
       appId: typeof __app_id !== "undefined" ? __app_id : "default-app-id",
-      unsubscribeScans: null
+      unsubscribeScans: null,
+      unsubscribeWorkspace: null,
+      activeAccountScope: ""
     };
+
+    function sanitizeAccountScopeKey(rawScope) {
+      return String(rawScope || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9@._-]/g, "_") || "default_account";
+    }
 
     async function initCloudStorage() {
       try {
@@ -53,8 +62,8 @@
           window.__mbCloud.db = db;
           window.__mbCloud.auth = auth;
           window.__mbCloud.ready = Boolean(user);
-          if (user && typeof window.attachCloudScanListener === "function") {
-            window.attachCloudScanListener();
+          if (user && typeof window.attachAccountCloudSync === "function") {
+            window.attachAccountCloudSync();
           }
         });
       } catch (err) {
@@ -62,13 +71,49 @@
       }
     }
 
-    window.saveScanRecordToCloud = async function (scanRecord) {
+    window.detachAccountCloudSync = function () {
+      const cloud = window.__mbCloud;
+      if (!cloud) return;
+      if (cloud.unsubscribeScans) {
+        cloud.unsubscribeScans();
+        cloud.unsubscribeScans = null;
+      }
+      if (cloud.unsubscribeWorkspace) {
+        cloud.unsubscribeWorkspace();
+        cloud.unsubscribeWorkspace = null;
+      }
+      cloud.activeAccountScope = "";
+    };
+
+    window.saveWorkspaceToCloud = async function (accountScope, workspacePayload) {
+      const cloud = window.__mbCloud;
+      if (!cloud || !cloud.ready || !cloud.db || !cloud.user || !accountScope) return false;
+      try {
+        const safeScope = sanitizeAccountScopeKey(accountScope);
+        const wsRef = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope);
+        await setDoc(wsRef, {
+          scope: safeScope,
+          sectionsJson: JSON.stringify(workspacePayload.sections || []),
+          rostersJson: JSON.stringify(workspacePayload.rosters || {}),
+          examsJson: JSON.stringify(workspacePayload.exams || []),
+          activeSection: String(workspacePayload.activeSection || ""),
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        return true;
+      } catch (err) {
+        console.warn("Failed to sync account workspace to cloud:", err);
+        return false;
+      }
+    };
+
+    window.saveScanRecordToCloud = async function (scanRecord, accountScope) {
       const cloud = window.__mbCloud;
       if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return false;
       try {
-        const uid = cloud.user.uid;
+        const safeScope = sanitizeAccountScopeKey(accountScope || cloud.activeAccountScope || (typeof state !== "undefined" && state.user ? (state.user.scope || state.user.email) : ""));
+        if (!safeScope) return false;
         const safeDocId = String(scanRecord.id || ("scan_" + Date.now())).replace(/[^a-zA-Z0-9_-]/g, "_");
-        const ref = doc(cloud.db, "artifacts", cloud.appId, "users", uid, "graded_omr_sheets", safeDocId);
+        const ref = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope, "graded_omr_sheets", safeDocId);
         // Serialize nested objects/arrays safely for Firestore (under 1MB document limit)
         const payload = {
           id: String(scanRecord.id || safeDocId),
@@ -95,15 +140,74 @@
       }
     };
 
-    window.attachCloudScanListener = function () {
+    window.deleteScanRecordFromCloud = async function (scanId, accountScope) {
+      const cloud = window.__mbCloud;
+      if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return false;
+      try {
+        const safeScope = sanitizeAccountScopeKey(accountScope || cloud.activeAccountScope);
+        const safeDocId = String(scanId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
+        if (!safeScope || !safeDocId) return false;
+        const ref = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope, "graded_omr_sheets", safeDocId);
+        await deleteDoc(ref);
+        return true;
+      } catch (err) {
+        return false;
+      }
+    };
+
+    window.attachAccountCloudSync = function (explicitScope) {
       const cloud = window.__mbCloud;
       if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return;
-      if (cloud.unsubscribeScans) {
-        cloud.unsubscribeScans();
-        cloud.unsubscribeScans = null;
+
+      const rawScope = explicitScope || (typeof state !== "undefined" && state.user && state.user.provider !== "offline"
+        ? (state.user.scope || state.user.email)
+        : "");
+      if (!rawScope) return;
+
+      const safeScope = sanitizeAccountScopeKey(rawScope);
+      if (cloud.activeAccountScope === safeScope && cloud.unsubscribeWorkspace && cloud.unsubscribeScans) {
+        return;
       }
-      const uid = cloud.user.uid;
-      const colRef = collection(cloud.db, "artifacts", cloud.appId, "users", uid, "graded_omr_sheets");
+
+      window.detachAccountCloudSync();
+      cloud.activeAccountScope = safeScope;
+
+      // 1. Real-time listener for Sections, Rosters, Exams & Answer Keys under the signed-in Account / Google Account
+      const wsRef = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope);
+      cloud.unsubscribeWorkspace = onSnapshot(
+        wsRef,
+        (docSnap) => {
+          if (!docSnap.exists()) {
+            if (typeof window.pushCurrentWorkspaceToAccountCloud === "function") {
+              window.pushCurrentWorkspaceToAccountCloud();
+            }
+            return;
+          }
+          const d = docSnap.data() || {};
+          let sections = [];
+          let rosters = {};
+          let exams = [];
+          try { sections = d.sectionsJson ? JSON.parse(d.sectionsJson) : []; } catch (e) { sections = []; }
+          try { rosters = d.rostersJson ? JSON.parse(d.rostersJson) : {}; } catch (e) { rosters = {}; }
+          try { exams = d.examsJson ? JSON.parse(d.examsJson) : []; } catch (e) { exams = []; }
+
+          if (typeof window.applyRemoteAccountWorkspace === "function") {
+            window.applyRemoteAccountWorkspace({
+              sections,
+              rosters,
+              exams,
+              activeSection: d.activeSection || "",
+              updatedAt: d.updatedAt || ""
+            });
+          }
+        },
+        (error) => {
+          console.warn("Account workspace sync listener error:", error);
+        }
+      );
+
+      // 2. Real-time listener for Graded OMR Sheets & Scores under the same Account / Google Account
+      const colRef = collection(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope, "graded_omr_sheets");
       cloud.unsubscribeScans = onSnapshot(
         colRef,
         (snapshot) => {
@@ -143,6 +247,8 @@
         }
       );
     };
+
+    window.attachCloudScanListener = window.attachAccountCloudSync;
 
     initCloudStorage();
   </script>
@@ -290,66 +396,137 @@
         <p class="text-xs text-slate-500">Cross-Device Classroom Roster, Multi-Part Exam &amp; A4 OMR Scanner</p>
       </div>
 
-      <button
-        type="button"
-        onclick="signInWithGoogleChooser()"
-        class="w-full py-2.5 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white font-semibold text-sm flex items-center justify-center gap-2 shadow transition"
-      >
-        <span>Choose &amp; Continue with Google Account</span>
-      </button>
-
-      <!-- Saved Device Accounts List -->
-      <div id="savedAccountsBox" class="hidden space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
-        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Accounts on This Device</div>
-        <div id="savedAccountsList" class="flex flex-wrap gap-1.5"></div>
-      </div>
-
-      <!-- Inline Google Account Picker Box -->
-      <div id="googlePickerBox" class="hidden space-y-2 border border-blue-200 rounded-xl p-3 bg-blue-50/70">
-        <label class="block text-xs font-bold text-blue-950">Enter or Pick Google Account Email</label>
-        <div class="flex gap-2">
-          <input id="googleAccountInput" type="email" placeholder="" class="flex-1 px-3 py-1.5 text-xs bg-white border border-blue-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600" />
-          <button type="button" onclick="confirmGoogleAccountPicker()" class="px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
-            Continue
-          </button>
-          <button type="button" onclick="cancelGoogleAccountPicker()" class="px-2.5 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
-            Cancel
-          </button>
-        </div>
-      </div>
-
-      <div class="relative flex items-center">
-        <div class="flex-grow border-t border-slate-200"></div>
-        <span class="px-2.5 text-[11px] uppercase text-slate-400 font-semibold">Email / Username</span>
-        <div class="flex-grow border-t border-slate-200"></div>
-      </div>
-
-      <form id="authForm" onsubmit="handleEmailAuth(event)" class="space-y-3">
-        <div id="nameFieldWrap" class="hidden">
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Teacher Full Name</label>
-          <input id="authName" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Email or Username</label>
-          <input id="authEmail" type="text" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
-          <input id="authPassword" type="password" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
-        </div>
-        <button type="submit" id="authSubmitBtn" class="w-full py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition">
-          Sign In to Workspace
+      <!-- Step 1: Primary Sign-In & Google Device Account Chooser -->
+      <div id="authPrimaryStep" class="space-y-4">
+        <button
+          type="button"
+          onclick="signInWithGoogleChooser()"
+          class="w-full py-2.5 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-bold text-sm flex items-center justify-center gap-2.5 shadow-sm transition"
+        >
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+            <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+            <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+            <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+          </svg>
+          <span>Continue with Google</span>
         </button>
+
+        <!-- Device Google & Teacher Accounts Chooser -->
+        <div id="googlePickerBox" class="hidden space-y-2.5 border border-blue-200 rounded-xl p-3.5 bg-blue-50/70">
+          <div class="flex items-center justify-between">
+            <div class="flex items-center gap-2">
+              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+              </svg>
+              <span class="text-xs font-extrabold text-blue-950">Choose a Google Account on This Device</span>
+            </div>
+            <button type="button" onclick="cancelGoogleAccountPicker()" class="text-[11px] font-bold text-slate-500 hover:text-slate-800">
+              Close
+            </button>
+          </div>
+
+          <div id="deviceGoogleAccountsList" class="space-y-1.5"></div>
+
+          <div class="pt-1.5 border-t border-blue-200/80 space-y-1.5">
+            <label class="block text-[11px] font-bold text-blue-900">Use another Google account on this device</label>
+            <div class="flex gap-1.5">
+              <input id="googleAccountInput" type="email" placeholder="" class="flex-1 px-2.5 py-1.5 text-xs bg-white border border-blue-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600" />
+              <button type="button" onclick="confirmGoogleAccountPicker()" class="px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
+                Next
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Saved Device Accounts Quick Switcher -->
+        <div id="savedAccountsBox" class="hidden space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Signed-In Accounts on This Device</div>
+          <div id="savedAccountsList" class="space-y-1.5"></div>
+        </div>
+
+        <div class="relative flex items-center">
+          <div class="flex-grow border-t border-slate-200"></div>
+          <span class="px-2.5 text-[11px] uppercase text-slate-400 font-semibold">Username / Email</span>
+          <div class="flex-grow border-t border-slate-200"></div>
+        </div>
+
+        <form id="authForm" onsubmit="handleEmailAuth(event)" class="space-y-3">
+          <div id="registerFieldsWrap" class="hidden space-y-3">
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Display Username</label>
+              <input id="authUsername" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+            </div>
+            <div>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">School Name</label>
+              <input id="authSchool" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Username or Google Email</label>
+            <input id="authEmail" type="text" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+            <input id="authPassword" type="password" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+          </div>
+          <div id="authInlineError" class="hidden text-xs font-bold text-rose-600"></div>
+          <button type="submit" id="authSubmitBtn" class="w-full py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition">
+            Sign In to Workspace
+          </button>
+        </form>
+
+        <div class="flex items-center justify-between text-xs pt-1">
+          <button type="button" id="toggleAuthModeBtn" onclick="toggleAuthMode()" class="text-blue-700 hover:underline font-semibold">
+            Need an account? Register
+          </button>
+          <button type="button" id="offlinePreviewBtn" onclick="enterOfflinePreview()" class="text-slate-700 hover:text-blue-900 font-bold underline cursor-pointer">
+            Offline Preview Mode
+          </button>
+        </div>
+      </div>
+
+      <!-- Step 2: Teacher Profile Completion (Username, School & Password after Google selection) -->
+      <form id="teacherProfileSetupForm" onsubmit="completeTeacherProfileSetup(event)" class="hidden space-y-3 border border-blue-200 rounded-2xl p-4 bg-blue-50/50">
+        <div class="flex items-center gap-2.5 pb-2 border-b border-blue-200/80">
+          <svg class="w-5 h-5 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+            <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+            <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+            <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+            <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+          </svg>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-blue-950">Complete Your Teacher Profile</div>
+            <div id="setupGoogleEmailLabel" class="text-[11px] font-semibold text-blue-700 truncate"></div>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Username (Displayed on App)</label>
+          <input id="setupUsernameInput" type="text" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-600" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">School</label>
+          <input id="setupSchoolInput" type="text" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-600" />
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">Password (For Username &amp; Password Login)</label>
+          <input id="setupPasswordInput" type="password" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white outline-none focus:ring-2 focus:ring-blue-600" />
+        </div>
+
+        <div class="flex items-center gap-2 pt-1">
+          <button type="button" onclick="cancelTeacherProfileSetup()" class="px-3 py-2 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
+            Back
+          </button>
+          <button type="submit" class="flex-1 py-2.5 px-4 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow">
+            Save Profile &amp; Enter MarkBook
+          </button>
+        </div>
       </form>
 
-      <div class="flex items-center justify-between text-xs pt-1">
-        <button type="button" id="toggleAuthModeBtn" onclick="toggleAuthMode()" class="text-blue-700 hover:underline font-semibold">
-          Need an account? Register
-        </button>
-        <button type="button" id="offlinePreviewBtn" onclick="enterOfflinePreview()" class="text-slate-700 hover:text-blue-900 font-bold underline cursor-pointer">
-          Offline Preview Mode
-        </button>
-      </div>
       <div class="text-center text-[11px] text-slate-400 pt-1">Developed by PVNJ</div>
     </div>
   </div>
@@ -1137,9 +1314,7 @@
           rollDigits: 5,
           totalItemsTarget: 30,
           parts: [
-            { id: "part_1", title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 15 },
-            { id: "part_2", title: "True or False", type: "tf", choicesCount: 2, itemCount: 10 },
-            { id: "part_3", title: "Matching Type", type: "mcq", choicesCount: 6, itemCount: 5 }
+            { id: "part_default_1", title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 30 }
           ],
           answerKey: {}
         },
@@ -1152,25 +1327,16 @@
         const raw = safeGetItem(userWorkspaceKey(scope));
         if (!raw) return emptyWorkspace();
         const parsed = JSON.parse(raw);
-        const loadedExam = parsed.currentExam && Array.isArray(parsed.currentExam.parts)
-          ? parsed.currentExam
-          : emptyWorkspace().currentExam;
-        if (!loadedExam.rollDigits || loadedExam.rollDigits < 2 || loadedExam.rollDigits > 8) {
-          loadedExam.rollDigits = 5;
-        }
-        if (!loadedExam.totalItemsTarget) {
-          loadedExam.totalItemsTarget = Math.max(
-            1,
-            Math.min(100, (loadedExam.parts || []).reduce((s, p) => s + (Number(p.itemCount) || 0), 0) || 30)
-          );
-        }
+        const base = emptyWorkspace();
         return {
           sections: Array.isArray(parsed.sections) ? parsed.sections : [],
           rosters: parsed.rosters && typeof parsed.rosters === "object" ? parsed.rosters : {},
           exams: Array.isArray(parsed.exams) ? parsed.exams : [],
           scans: Array.isArray(parsed.scans) ? parsed.scans : [],
-          activeSection: parsed.activeSection || "",
-          currentExam: loadedExam,
+          activeSection: typeof parsed.activeSection === "string" ? parsed.activeSection : "",
+          currentExam: parsed.currentExam && typeof parsed.currentExam === "object"
+            ? Object.assign(base.currentExam, parsed.currentExam)
+            : base.currentExam,
           lastSyncedAt: parsed.lastSyncedAt || ""
         };
       } catch (e) {
@@ -1178,7 +1344,55 @@
       }
     }
 
-    function saveLocalWorkspace() {
+    let cloudWorkspaceDebounceTimer = null;
+
+    window.pushCurrentWorkspaceToAccountCloud = function () {
+      if (!state.user || isOfflineSession()) return;
+      if (typeof window.saveWorkspaceToCloud !== "function") return;
+      const scope = normalizeScope(state.user.scope || state.user.email);
+      window.saveWorkspaceToCloud(scope, {
+        sections: state.sections,
+        rosters: state.rosters,
+        exams: state.exams,
+        activeSection: state.activeSection
+      }).then((ok) => {
+        if (ok) {
+          state.lastSyncedAt = new Date().toLocaleTimeString();
+          const indicator = document.getElementById("syncIndicator");
+          if (indicator) indicator.textContent = "Account Synced";
+        }
+      });
+    };
+
+    window.applyRemoteAccountWorkspace = function (remote) {
+      if (!remote || !state.user || isOfflineSession()) return;
+      mergeCloudWorkspace({
+        sections: remote.sections || [],
+        rosters: remote.rosters || {},
+        exams: remote.exams || [],
+        scans: []
+      });
+
+      // Keep active currentExam updated if another device edited it
+      if (state.currentExam && state.currentExam.id) {
+        const updatedCurrent = state.exams.find(e => e.id === state.currentExam.id);
+        if (updatedCurrent && updatedCurrent.updatedAt && updatedCurrent.updatedAt !== state.currentExam.updatedAt) {
+          state.currentExam = JSON.parse(JSON.stringify(updatedCurrent));
+        }
+      }
+
+      if (!state.activeSection && remote.activeSection && state.sections.includes(remote.activeSection)) {
+        state.activeSection = remote.activeSection;
+      }
+
+      state.lastSyncedAt = new Date().toLocaleTimeString();
+      saveLocalWorkspace(true);
+      renderAll();
+      const indicator = document.getElementById("syncIndicator");
+      if (indicator) indicator.textContent = "Account Synced";
+    };
+
+    function saveLocalWorkspace(skipCloudPush = false) {
       if (!state.user) return;
       const scope = normalizeScope(state.user.scope || state.user.email);
       const data = {
@@ -1191,6 +1405,13 @@
         lastSyncedAt: state.lastSyncedAt
       };
       safeSetItem(userWorkspaceKey(scope), JSON.stringify(data));
+
+      if (!skipCloudPush && !isOfflineSession()) {
+        if (cloudWorkspaceDebounceTimer) clearTimeout(cloudWorkspaceDebounceTimer);
+        cloudWorkspaceDebounceTimer = setTimeout(() => {
+          window.pushCurrentWorkspaceToAccountCloud();
+        }, 450);
+      }
     }
 
     function isOfflineSession() {
@@ -1963,10 +2184,13 @@
       });
       if (changed) {
         state.scans = Array.from(byId.values());
-        saveLocalWorkspace();
+        state.lastSyncedAt = new Date().toLocaleTimeString();
+        saveLocalWorkspace(true);
         renderScoresTable();
         renderItemAnalysis();
         renderExamDetailsHub();
+        const indicator = document.getElementById("syncIndicator");
+        if (indicator) indicator.textContent = "Account Synced";
       }
     };
 
@@ -2046,17 +2270,17 @@
       saveLocalWorkspace();
       renderScoresTable();
       renderItemAnalysis();
-      renderExamDetailsHub();
-
-      // Save graded OMR image + answers to Firestore when available, and always persist in application storage
+      // Save graded OMR image + answers to Firestore under the signed-in Account / Google Account
+      const accountScope = normalizeScope(state.user.scope || state.user.email);
       if (!isOfflineSession() && typeof window.saveScanRecordToCloud === "function") {
-        window.saveScanRecordToCloud(scanRecord).then(savedToCloud => {
+        window.saveScanRecordToCloud(scanRecord, accountScope).then(savedToCloud => {
           if (savedToCloud) {
             const indicator = document.getElementById("syncIndicator");
-            if (indicator) indicator.textContent = "Cloud Saved";
+            if (indicator) indicator.textContent = "Account Synced";
           }
         });
       }
+      window.pushCurrentWorkspaceToAccountCloud();
 
       pushCloudAction({ action: "save_scan", scan: Object.assign({}, scanRecord, { annotatedImage: "" }) });
       document.getElementById("scanFeedbackMsg").textContent =
@@ -2074,15 +2298,22 @@
     }
 
     function recordKnownAccount(acc) {
-      const list = getKnownAccounts().filter(item => normalizeScope(item.scope) !== normalizeScope(acc.scope));
-      list.unshift({
-        name: acc.name || acc.email,
-        email: acc.email,
-        scope: normalizeScope(acc.scope || acc.email),
-        provider: acc.provider || "email"
-      });
-      safeSetItem(ACCOUNTS_KEY, JSON.stringify(list.slice(0, 8)));
+      const scope = normalizeScope(acc.scope || acc.email || acc.username);
+      const existing = getKnownAccounts().find(item => normalizeScope(item.scope) === scope) || {};
+      const list = getKnownAccounts().filter(item => normalizeScope(item.scope) !== scope);
+      const merged = {
+        username: acc.username || acc.name || existing.username || existing.name || acc.email,
+        name: acc.username || acc.name || existing.username || existing.name || acc.email,
+        email: acc.email || existing.email || "",
+        school: acc.school !== undefined ? acc.school : (existing.school || ""),
+        password: acc.password !== undefined ? acc.password : (existing.password || ""),
+        scope: scope,
+        provider: acc.provider || existing.provider || "google"
+      };
+      list.unshift(merged);
+      safeSetItem(ACCOUNTS_KEY, JSON.stringify(list.slice(0, 10)));
       renderKnownAccounts();
+      return merged;
     }
 
     function renderKnownAccounts() {
@@ -2095,30 +2326,75 @@
         return;
       }
       box.classList.remove("hidden");
-      container.innerHTML = accounts.map(acc => `
-        <button type="button" onclick='quickSelectAccount(${JSON.stringify(acc.email)}, ${JSON.stringify(acc.name)})'
-          class="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 border border-slate-300 text-xs font-semibold text-slate-800">
-          ${escapeHtml(acc.name || acc.email)}
-        </button>
-      `).join("");
+      container.innerHTML = accounts.map(acc => {
+        const displayName = acc.username || acc.name || acc.email;
+        const subLine = [acc.email, acc.school].filter(Boolean).join(" · ");
+        return `
+          <button type="button" onclick='selectDeviceGoogleAccount(${JSON.stringify(acc.email || displayName)}, ${JSON.stringify(displayName)})'
+            class="w-full px-3 py-2 rounded-xl bg-white hover:bg-blue-50 border border-slate-200 flex items-center justify-between gap-2 text-left transition">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-7 h-7 rounded-full bg-blue-900 text-amber-300 font-extrabold text-xs flex items-center justify-center shrink-0">
+                ${escapeHtml(displayName.slice(0, 1).toUpperCase())}
+              </span>
+              <div class="min-w-0">
+                <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(displayName)}</div>
+                <div class="text-[10px] font-semibold text-slate-500 truncate">${escapeHtml(subLine)}</div>
+              </div>
+            </div>
+            <span class="text-[10px] font-bold text-blue-800 shrink-0">Continue →</span>
+          </button>
+        `;
+      }).join("");
     }
 
-    function quickSelectAccount(email, name) {
-      activateSession({
-        name: name || email,
-        email: email,
-        scope: normalizeScope(email),
-        provider: "device-account"
-      });
+    function renderDeviceGoogleChooserList() {
+      const listEl = document.getElementById("deviceGoogleAccountsList");
+      if (!listEl) return;
+      const accounts = getKnownAccounts();
+      if (!accounts.length) {
+        listEl.innerHTML = `
+          <div class="text-[11px] text-slate-600 bg-white border border-blue-100 rounded-lg p-2.5">
+            No cached Google accounts detected yet on this browser. Enter your Google account below to link it to this device.
+          </div>
+        `;
+        return;
+      }
+      listEl.innerHTML = accounts.map(acc => {
+        const label = acc.username || acc.name || acc.email;
+        const emailText = acc.email || label;
+        const schoolTag = acc.school ? ` · ${acc.school}` : "";
+        return `
+          <button type="button" onclick='selectDeviceGoogleAccount(${JSON.stringify(emailText)}, ${JSON.stringify(label)})'
+            class="w-full px-3 py-2 rounded-lg bg-white hover:bg-blue-100/70 border border-blue-200 flex items-center justify-between gap-2 text-left transition">
+            <div class="min-w-0">
+              <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(label)}</div>
+              <div class="text-[11px] text-slate-600 truncate">${escapeHtml(emailText + schoolTag)}</div>
+            </div>
+            <span class="text-[11px] font-bold text-blue-900 shrink-0">Select</span>
+          </button>
+        `;
+      }).join("");
     }
 
-    function signInWithGoogleChooser() {
+    let pendingGoogleOnboarding = null;
+
+    async function signInWithGoogleChooser() {
       safeRemoveItem(ACTIVE_SESSION_KEY);
+      // Try native Google Account Chooser popup first if Firebase Google Auth is configured
+      if (typeof window.triggerDeviceGooglePopup === "function") {
+        const popupProfile = await window.triggerDeviceGooglePopup();
+        if (popupProfile && popupProfile.email) {
+          selectDeviceGoogleAccount(popupProfile.email, popupProfile.displayName || popupProfile.email.split("@")[0]);
+          return;
+        }
+      }
+      // Always show the Device Google Accounts Chooser box
       const picker = document.getElementById("googlePickerBox");
       const input = document.getElementById("googleAccountInput");
-      if (picker && input) {
+      renderDeviceGoogleChooserList();
+      if (picker) {
         picker.classList.remove("hidden");
-        input.focus();
+        if (input) input.focus();
       }
     }
 
@@ -2131,49 +2407,189 @@
       const input = document.getElementById("googleAccountInput");
       const cleanEmail = (input && input.value ? input.value : "").trim();
       if (!cleanEmail) {
-        showToast("Please enter a Google account email first.");
+        showToast("Please select a Google account on this device or enter its email.");
         return;
       }
-      cancelGoogleAccountPicker();
-      const userObj = {
-        name: cleanEmail.split("@")[0],
+      selectDeviceGoogleAccount(cleanEmail, cleanEmail.split("@")[0]);
+    }
+
+    function selectDeviceGoogleAccount(email, suggestedName) {
+      const cleanEmail = String(email || "").trim();
+      const scope = normalizeScope(cleanEmail);
+      const existing = getKnownAccounts().find(a => normalizeScope(a.scope) === scope || normalizeScope(a.email) === scope);
+
+      // If teacher already completed Username, School, and Password setup, sign them in immediately
+      if (existing && existing.username && existing.school && existing.password) {
+        cancelGoogleAccountPicker();
+        activateSession({
+          username: existing.username,
+          name: existing.username,
+          email: existing.email || cleanEmail,
+          school: existing.school,
+          scope: existing.scope,
+          provider: "google"
+        });
+        return;
+      }
+
+      // Otherwise prompt the teacher for Username (displayed on app), School, and Password
+      pendingGoogleOnboarding = {
         email: cleanEmail,
-        scope: normalizeScope(cleanEmail),
-        provider: "google(select_account)"
+        suggestedUsername: (existing && existing.username) || suggestedName || cleanEmail.split("@")[0],
+        school: (existing && existing.school) || ""
       };
-      recordKnownAccount(userObj);
-      activateSession(userObj);
+      cancelGoogleAccountPicker();
+      document.getElementById("authPrimaryStep").classList.add("hidden");
+      const setupForm = document.getElementById("teacherProfileSetupForm");
+      setupForm.classList.remove("hidden");
+      document.getElementById("setupGoogleEmailLabel").textContent = cleanEmail;
+      document.getElementById("setupUsernameInput").value = pendingGoogleOnboarding.suggestedUsername;
+      document.getElementById("setupSchoolInput").value = pendingGoogleOnboarding.school;
+      document.getElementById("setupPasswordInput").value = "";
+      document.getElementById("setupUsernameInput").focus();
+    }
+
+    function cancelTeacherProfileSetup() {
+      pendingGoogleOnboarding = null;
+      document.getElementById("teacherProfileSetupForm").classList.add("hidden");
+      document.getElementById("authPrimaryStep").classList.remove("hidden");
+    }
+
+    function completeTeacherProfileSetup(e) {
+      e.preventDefault();
+      if (!pendingGoogleOnboarding) return;
+      const username = document.getElementById("setupUsernameInput").value.trim();
+      const school = document.getElementById("setupSchoolInput").value.trim();
+      const password = document.getElementById("setupPasswordInput").value;
+      if (!username || !school || !password) {
+        showToast("Please complete your Username, School, and Password.");
+        return;
+      }
+
+      const savedAcc = recordKnownAccount({
+        username: username,
+        name: username,
+        email: pendingGoogleOnboarding.email,
+        school: school,
+        password: password,
+        scope: normalizeScope(pendingGoogleOnboarding.email),
+        provider: "google"
+      });
+
+      pendingGoogleOnboarding = null;
+      document.getElementById("teacherProfileSetupForm").classList.add("hidden");
+      document.getElementById("authPrimaryStep").classList.remove("hidden");
+
+      activateSession({
+        username: savedAcc.username,
+        name: savedAcc.username,
+        email: savedAcc.email,
+        school: savedAcc.school,
+        scope: savedAcc.scope,
+        provider: "google"
+      });
+      pushCloudAction({
+        action: "save_profile",
+        profile: {
+          username: savedAcc.username,
+          email: savedAcc.email,
+          school: savedAcc.school
+        }
+      });
     }
 
     function toggleAuthMode() {
       state.authMode = state.authMode === "login" ? "register" : "login";
-      document.getElementById("nameFieldWrap").classList.toggle("hidden", state.authMode !== "register");
+      const regWrap = document.getElementById("registerFieldsWrap");
+      if (regWrap) regWrap.classList.toggle("hidden", state.authMode !== "register");
+      document.getElementById("authInlineError").classList.add("hidden");
       document.getElementById("authSubmitBtn").textContent =
-        state.authMode === "register" ? "Create Account & Sign In" : "Sign In to Workspace";
+        state.authMode === "register" ? "Create Teacher Account & Sign In" : "Sign In to Workspace";
       document.getElementById("toggleAuthModeBtn").textContent =
         state.authMode === "register" ? "Already have an account? Sign In" : "Need an account? Register";
     }
 
     function handleEmailAuth(e) {
       e.preventDefault();
-      const email = document.getElementById("authEmail").value.trim();
-      const name = (document.getElementById("authName").value || "").trim() || email;
-      if (!email) return;
+      const identifier = document.getElementById("authEmail").value.trim();
+      const password = document.getElementById("authPassword").value;
+      const errBox = document.getElementById("authInlineError");
+      errBox.classList.add("hidden");
+      if (!identifier || !password) return;
 
-      const userObj = {
-        name: name,
-        email: email,
-        scope: normalizeScope(email),
-        provider: state.authMode
-      };
-      recordKnownAccount(userObj);
-      activateSession(userObj);
+      const accounts = getKnownAccounts();
+      const idLower = identifier.toLowerCase();
+
+      if (state.authMode === "login") {
+        const matched = accounts.find(a =>
+          String(a.username || "").toLowerCase() === idLower ||
+          String(a.email || "").toLowerCase() === idLower
+        );
+        if (matched && matched.password && matched.password !== password) {
+          errBox.textContent = "Incorrect password for this username/email.";
+          errBox.classList.remove("hidden");
+          return;
+        }
+        const userObj = matched
+          ? {
+              username: matched.username || matched.name || identifier,
+              name: matched.username || matched.name || identifier,
+              email: matched.email || identifier,
+              school: matched.school || "",
+              scope: matched.scope,
+              provider: "password"
+            }
+          : recordKnownAccount({
+              username: identifier.includes("@") ? identifier.split("@")[0] : identifier,
+              name: identifier.includes("@") ? identifier.split("@")[0] : identifier,
+              email: identifier,
+              school: "",
+              password: password,
+              scope: normalizeScope(identifier),
+              provider: "password"
+            });
+        activateSession(userObj);
+        return;
+      }
+
+      // Register mode
+      const username = (document.getElementById("authUsername")?.value || "").trim() ||
+        (identifier.includes("@") ? identifier.split("@")[0] : identifier);
+      const school = (document.getElementById("authSchool")?.value || "").trim();
+
+      const savedAcc = recordKnownAccount({
+        username: username,
+        name: username,
+        email: identifier,
+        school: school,
+        password: password,
+        scope: normalizeScope(identifier),
+        provider: "register"
+      });
+      activateSession({
+        username: savedAcc.username,
+        name: savedAcc.username,
+        email: savedAcc.email,
+        school: savedAcc.school,
+        scope: savedAcc.scope,
+        provider: "register"
+      });
+      pushCloudAction({
+        action: "save_profile",
+        profile: {
+          username: savedAcc.username,
+          email: savedAcc.email,
+          school: savedAcc.school
+        }
+      });
     }
 
     function enterOfflinePreview() {
       activateSession({
+        username: "Offline Preview Teacher",
         name: "Offline Preview Teacher",
         email: "offline_preview@local",
+        school: "",
         scope: "offline_preview_local",
         provider: "offline"
       });
@@ -2203,31 +2619,33 @@
 
       const idLabel = document.getElementById("userIdentityLabel");
       if (idLabel) {
-        idLabel.textContent = isOfflineSession()
-          ? "Offline Preview Mode (Local Workspace)"
-          : `${userObj.name} (${userObj.email})`;
+        if (isOfflineSession()) {
+          idLabel.textContent = "Offline Preview Mode (Local Session Only)";
+        } else {
+          const displayUser = userObj.username || userObj.name || userObj.email;
+          const schoolSuffix = userObj.school ? ` · ${userObj.school}` : "";
+          idLabel.textContent = `${displayUser} (${userObj.email})${schoolSuffix}`;
+        }
       }
 
       const offlineBadge = document.getElementById("offlineModeBadge");
-      const syncIndicator = document.getElementById("syncIndicator");
-      if (isOfflineSession()) {
-        if (offlineBadge) offlineBadge.classList.remove("hidden");
-        if (syncIndicator) syncIndicator.textContent = "Local Only";
-      } else {
-        if (offlineBadge) offlineBadge.classList.add("hidden");
-        if (syncIndicator) syncIndicator.textContent = navigator.onLine ? "Auto 20s" : "Offline";
+      if (offlineBadge) {
+        offlineBadge.classList.toggle("hidden", !isOfflineSession());
       }
 
-      applyDeviceViewMode();
       renderAll();
       switchTab("exams");
 
       if (isOfflineSession()) {
         stopAutoSyncLoop();
-      } else {
-        if (typeof window.attachCloudScanListener === "function") {
-          window.attachCloudScanListener();
+        if (typeof window.detachAccountCloudSync === "function") {
+          window.detachAccountCloudSync();
         }
+      } else {
+        if (typeof window.attachAccountCloudSync === "function") {
+          window.attachAccountCloudSync(userObj.scope);
+        }
+        window.pushCurrentWorkspaceToAccountCloud();
         startAutoSyncLoop();
         if (navigator.onLine) {
           performFullCloudSync(false);
@@ -2238,6 +2656,9 @@
     function signOutUser() {
       stopAutoSyncLoop();
       stopCameraFeed();
+      if (typeof window.detachAccountCloudSync === "function") {
+        window.detachAccountCloudSync();
+      }
       state.user = null;
       safeRemoveItem(ACTIVE_SESSION_KEY);
       document.getElementById("appShell").classList.add("hidden");
@@ -2339,14 +2760,45 @@
         if (showNotice) showToast("Offline Preview Mode is active — changes are saved locally.");
         return;
       }
-      if (!state.user || !GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
-        if (showNotice) showToast("Saved locally on this device. Connect Google Apps Script URL for multi-device sync.");
-        return;
-      }
+      if (!state.user) return;
       const indicator = document.getElementById("syncIndicator");
       if (indicator) indicator.textContent = "Syncing...";
 
       const scope = normalizeScope(state.user.scope || state.user.email);
+
+      // 1. Real-Time Account Cloud Sync (Firebase Firestore keyed by normalized Account / Google Account)
+      let firestoreSynced = false;
+      if (typeof window.attachAccountCloudSync === "function") {
+        window.attachAccountCloudSync(scope);
+      }
+      if (typeof window.saveWorkspaceToCloud === "function") {
+        firestoreSynced = await window.saveWorkspaceToCloud(scope, {
+          sections: state.sections,
+          rosters: state.rosters,
+          exams: state.exams,
+          activeSection: state.activeSection
+        });
+      }
+      if (typeof window.saveScanRecordToCloud === "function" && state.scans.length) {
+        for (const sc of state.scans) {
+          await window.saveScanRecordToCloud(sc, scope);
+        }
+      }
+
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
+        if (firestoreSynced) {
+          state.lastSyncedAt = new Date().toLocaleTimeString();
+          saveLocalWorkspace(true);
+          renderExamDetailsHub();
+          if (indicator) indicator.textContent = "Account Synced";
+          if (showNotice) showToast(`Synced across all devices signed in as ${state.user.email}.`);
+        } else {
+          if (indicator) indicator.textContent = navigator.onLine ? "Auto 20s" : "Offline";
+          if (showNotice) showToast("Saved locally on this device.");
+        }
+        return;
+      }
+
       try {
         const res = await fetch(GAS_WEB_APP_URL, {
           method: "POST",
@@ -2368,10 +2820,10 @@
           if (data && data.ok) {
             mergeCloudWorkspace(data);
             state.lastSyncedAt = new Date().toLocaleTimeString();
-            saveLocalWorkspace();
+            saveLocalWorkspace(true);
             renderAll();
             if (indicator) indicator.textContent = "Synced";
-            if (showNotice) showToast("Workspace synced across devices.");
+            if (showNotice) showToast(`Workspace synced across devices for ${state.user.email}.`);
             return;
           }
         }
@@ -2387,7 +2839,7 @@
             if (getData && getData.ok) {
               mergeCloudWorkspace(getData);
               state.lastSyncedAt = new Date().toLocaleTimeString();
-              saveLocalWorkspace();
+              saveLocalWorkspace(true);
               renderAll();
               if (indicator) indicator.textContent = "Synced";
               return;
@@ -2398,7 +2850,7 @@
         }
       }
 
-      if (indicator) indicator.textContent = navigator.onLine ? "Auto 20s" : "Offline";
+      if (indicator) indicator.textContent = firestoreSynced ? "Account Synced" : (navigator.onLine ? "Auto 20s" : "Offline");
     }
 
     function mergeCloudWorkspace(cloud) {
@@ -2423,7 +2875,11 @@
         const examMap = new Map();
         state.exams.forEach(ex => examMap.set(ex.id, ex));
         cloud.exams.forEach(ex => {
-          if (ex && ex.id) examMap.set(ex.id, ex);
+          if (!ex || !ex.id) return;
+          const localEx = examMap.get(ex.id);
+          if (!localEx || new Date(ex.updatedAt || 0) >= new Date(localEx.updatedAt || 0)) {
+            examMap.set(ex.id, ex);
+          }
         });
         state.exams = Array.from(examMap.values());
       }
@@ -2432,7 +2888,14 @@
         const scanMap = new Map();
         state.scans.forEach(sc => scanMap.set(sc.id, sc));
         cloud.scans.forEach(sc => {
-          if (sc && sc.id) scanMap.set(sc.id, sc);
+          if (sc && sc.id) {
+            const existing = scanMap.get(sc.id);
+            if (!existing || (sc.annotatedImage && !existing.annotatedImage) || (sc.timestamp > (existing.timestamp || ""))) {
+              scanMap.set(sc.id, Object.assign({}, existing || {}, sc, {
+                annotatedImage: sc.annotatedImage || (existing && existing.annotatedImage) || ""
+              }));
+            }
+          }
         });
         state.scans = Array.from(scanMap.values());
       }
@@ -3024,6 +3487,7 @@
     }
 
     function confirmDeleteExam(examId) {
+      const removedScans = state.scans.filter(s => s.examId === examId);
       state.exams = state.exams.filter(e => e.id !== examId);
       state.scans = state.scans.filter(s => s.examId !== examId);
       if (state.currentExam.id === examId) {
@@ -3032,6 +3496,10 @@
       state.pendingDeleteExamId = "";
       saveLocalWorkspace();
       renderAll();
+      if (!isOfflineSession() && typeof window.deleteScanRecordFromCloud === "function") {
+        const scope = normalizeScope(state.user.scope || state.user.email);
+        removedScans.forEach(sc => window.deleteScanRecordFromCloud(sc.id, scope));
+      }
       pushCloudAction({ action: "delete_exam", examId: examId });
     }
 
