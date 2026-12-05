@@ -22,34 +22,113 @@
   <!-- Firebase SDKs for Cross-Device Cloud Persistence of Graded OMR Sheet Images & Scores -->
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+    import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged, GoogleAuthProvider, signInWithPopup } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
     import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     window.__mbCloud = {
       ready: false,
-      db: null,
+      app: null,
       auth: null,
+      db: null,
       user: null,
-      appId: typeof __app_id !== "undefined" ? __app_id : "default-app-id",
-      unsubscribeScans: null,
-      unsubscribeWorkspace: null,
-      activeAccountScope: ""
+      unsubWorkspace: null,
+      unsubScans: null
     };
 
-    function sanitizeAccountScopeKey(rawScope) {
-      return String(rawScope || "")
-        .trim()
-        .toLowerCase()
-        .replace(/[^a-z0-9@._-]/g, "_") || "default_account";
-    }
+    window.triggerDeviceGooglePopup = async function () {
+      try {
+        if (!window.__mbCloud.auth) {
+          return { error: "auth_not_configured" };
+        }
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        const result = await signInWithPopup(window.__mbCloud.auth, provider);
+        if (result && result.user) {
+          return {
+            email: result.user.email || "",
+            displayName: result.user.displayName || "",
+            photoURL: result.user.photoURL || "",
+            uid: result.user.uid || ""
+          };
+        }
+      } catch (popupErr) {
+        console.warn("Google popup fallback to device account selector:", popupErr);
+        return { error: popupErr && popupErr.code ? popupErr.code : "popup_blocked" };
+      }
+      return null;
+    };
 
-    async function initCloudStorage() {
+    window.saveWorkspaceToCloud = async function (scope, payload) {
+      try {
+        if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope) return false;
+        const appId = typeof __app_id !== "undefined" ? __app_id : "markbook-default";
+        const ref = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_workspaces", scope);
+        await setDoc(ref, {
+          sections: payload.sections || [],
+          rosters: payload.rosters || {},
+          exams: payload.exams || [],
+          activeSection: payload.activeSection || "",
+          updatedAt: new Date().toISOString()
+        }, { merge: true });
+        return true;
+      } catch (err) {
+        console.warn("Workspace cloud save skipped:", err);
+        return false;
+      }
+    };
+
+    window.saveScanRecordToCloud = async function (scanRecord, scope) {
+      try {
+        if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope || !scanRecord || !scanRecord.id) return false;
+        const appId = typeof __app_id !== "undefined" ? __app_id : "markbook-default";
+        const ref = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_scans_" + scope, scanRecord.id);
+        await setDoc(ref, scanRecord, { merge: true });
+        return true;
+      } catch (err) {
+        console.warn("Scan cloud save skipped:", err);
+        return false;
+      }
+    };
+
+    window.startAccountCloudListeners = function (scope) {
+      try {
+        if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope) return;
+        const appId = typeof __app_id !== "undefined" ? __app_id : "markbook-default";
+
+        if (window.__mbCloud.unsubWorkspace) window.__mbCloud.unsubWorkspace();
+        if (window.__mbCloud.unsubScans) window.__mbCloud.unsubScans();
+
+        const wsRef = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_workspaces", scope);
+        window.__mbCloud.unsubWorkspace = onSnapshot(wsRef, (snap) => {
+          if (snap.exists() && typeof window.applyRemoteAccountWorkspace === "function") {
+            window.applyRemoteAccountWorkspace(snap.data());
+          }
+        }, (err) => console.warn("Workspace snapshot listener warning:", err));
+
+        const scansCol = collection(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_scans_" + scope);
+        window.__mbCloud.unsubScans = onSnapshot(scansCol, (qs) => {
+          const list = [];
+          qs.forEach(d => list.push(d.data()));
+          if (typeof window.mergeCloudGradedSheets === "function") {
+            window.mergeCloudGradedSheets(list);
+          }
+        }, (err) => console.warn("Scans snapshot listener warning:", err));
+      } catch (err) {
+        console.warn("Cloud listeners skipped:", err);
+      }
+    };
+
+    (async function initCloudAuth() {
       try {
         if (typeof __firebase_config === "undefined" || !__firebase_config) return;
-        const firebaseConfig = JSON.parse(__firebase_config);
-        const app = initializeApp(firebaseConfig);
+        const cfg = typeof __firebase_config === "string" ? JSON.parse(__firebase_config) : __firebase_config;
+        const app = initializeApp(cfg);
         const auth = getAuth(app);
         const db = getFirestore(app);
+
+        window.__mbCloud.app = app;
+        window.__mbCloud.auth = auth;
+        window.__mbCloud.db = db;
 
         if (typeof __initial_auth_token !== "undefined" && __initial_auth_token) {
           await signInWithCustomToken(auth, __initial_auth_token);
@@ -59,198 +138,16 @@
 
         onAuthStateChanged(auth, (user) => {
           window.__mbCloud.user = user || null;
-          window.__mbCloud.db = db;
-          window.__mbCloud.auth = auth;
           window.__mbCloud.ready = Boolean(user);
-          if (user && typeof window.attachAccountCloudSync === "function") {
-            window.attachAccountCloudSync();
+          if (user && typeof state !== "undefined" && state.user && state.user.provider !== "offline") {
+            const scope = String(state.user.scope || state.user.email || "").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+            window.startAccountCloudListeners(scope);
           }
         });
-      } catch (err) {
-        console.warn("Cloud storage fallback to local application storage:", err);
+      } catch (e) {
+        console.warn("Firebase offline fallback active:", e);
       }
-    }
-
-    window.detachAccountCloudSync = function () {
-      const cloud = window.__mbCloud;
-      if (!cloud) return;
-      if (cloud.unsubscribeScans) {
-        cloud.unsubscribeScans();
-        cloud.unsubscribeScans = null;
-      }
-      if (cloud.unsubscribeWorkspace) {
-        cloud.unsubscribeWorkspace();
-        cloud.unsubscribeWorkspace = null;
-      }
-      cloud.activeAccountScope = "";
-    };
-
-    window.saveWorkspaceToCloud = async function (accountScope, workspacePayload) {
-      const cloud = window.__mbCloud;
-      if (!cloud || !cloud.ready || !cloud.db || !cloud.user || !accountScope) return false;
-      try {
-        const safeScope = sanitizeAccountScopeKey(accountScope);
-        const wsRef = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope);
-        await setDoc(wsRef, {
-          scope: safeScope,
-          sectionsJson: JSON.stringify(workspacePayload.sections || []),
-          rostersJson: JSON.stringify(workspacePayload.rosters || {}),
-          examsJson: JSON.stringify(workspacePayload.exams || []),
-          activeSection: String(workspacePayload.activeSection || ""),
-          updatedAt: new Date().toISOString()
-        }, { merge: true });
-        return true;
-      } catch (err) {
-        console.warn("Failed to sync account workspace to cloud:", err);
-        return false;
-      }
-    };
-
-    window.saveScanRecordToCloud = async function (scanRecord, accountScope) {
-      const cloud = window.__mbCloud;
-      if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return false;
-      try {
-        const safeScope = sanitizeAccountScopeKey(accountScope || cloud.activeAccountScope || (typeof state !== "undefined" && state.user ? (state.user.scope || state.user.email) : ""));
-        if (!safeScope) return false;
-        const safeDocId = String(scanRecord.id || ("scan_" + Date.now())).replace(/[^a-zA-Z0-9_-]/g, "_");
-        const ref = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope, "graded_omr_sheets", safeDocId);
-        // Serialize nested objects/arrays safely for Firestore (under 1MB document limit)
-        const payload = {
-          id: String(scanRecord.id || safeDocId),
-          examId: String(scanRecord.examId || ""),
-          examTitle: String(scanRecord.examTitle || ""),
-          section: String(scanRecord.section || ""),
-          roll: String(scanRecord.roll || ""),
-          studentName: String(scanRecord.studentName || ""),
-          score: Number(scanRecord.score || 0),
-          correctCount: Number(scanRecord.correctCount || 0),
-          incorrectCount: Number(scanRecord.incorrectCount || 0),
-          unansweredCount: Number(scanRecord.unansweredCount || 0),
-          totalItems: Number(scanRecord.totalItems || 0),
-          percentage: Number(scanRecord.percentage || 0),
-          answersJson: JSON.stringify(scanRecord.answers || {}),
-          annotatedImage: String(scanRecord.annotatedImage || ""),
-          timestamp: String(scanRecord.timestamp || new Date().toISOString())
-        };
-        await setDoc(ref, payload, { merge: true });
-        return true;
-      } catch (err) {
-        console.warn("Failed to sync graded OMR image to cloud:", err);
-        return false;
-      }
-    };
-
-    window.deleteScanRecordFromCloud = async function (scanId, accountScope) {
-      const cloud = window.__mbCloud;
-      if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return false;
-      try {
-        const safeScope = sanitizeAccountScopeKey(accountScope || cloud.activeAccountScope);
-        const safeDocId = String(scanId || "").replace(/[^a-zA-Z0-9_-]/g, "_");
-        if (!safeScope || !safeDocId) return false;
-        const ref = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope, "graded_omr_sheets", safeDocId);
-        await deleteDoc(ref);
-        return true;
-      } catch (err) {
-        return false;
-      }
-    };
-
-    window.attachAccountCloudSync = function (explicitScope) {
-      const cloud = window.__mbCloud;
-      if (!cloud || !cloud.ready || !cloud.db || !cloud.user) return;
-
-      const rawScope = explicitScope || (typeof state !== "undefined" && state.user && state.user.provider !== "offline"
-        ? (state.user.scope || state.user.email)
-        : "");
-      if (!rawScope) return;
-
-      const safeScope = sanitizeAccountScopeKey(rawScope);
-      if (cloud.activeAccountScope === safeScope && cloud.unsubscribeWorkspace && cloud.unsubscribeScans) {
-        return;
-      }
-
-      window.detachAccountCloudSync();
-      cloud.activeAccountScope = safeScope;
-
-      // 1. Real-time listener for Sections, Rosters, Exams & Answer Keys under the signed-in Account / Google Account
-      const wsRef = doc(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope);
-      cloud.unsubscribeWorkspace = onSnapshot(
-        wsRef,
-        (docSnap) => {
-          if (!docSnap.exists()) {
-            if (typeof window.pushCurrentWorkspaceToAccountCloud === "function") {
-              window.pushCurrentWorkspaceToAccountCloud();
-            }
-            return;
-          }
-          const d = docSnap.data() || {};
-          let sections = [];
-          let rosters = {};
-          let exams = [];
-          try { sections = d.sectionsJson ? JSON.parse(d.sectionsJson) : []; } catch (e) { sections = []; }
-          try { rosters = d.rostersJson ? JSON.parse(d.rostersJson) : {}; } catch (e) { rosters = {}; }
-          try { exams = d.examsJson ? JSON.parse(d.examsJson) : []; } catch (e) { exams = []; }
-
-          if (typeof window.applyRemoteAccountWorkspace === "function") {
-            window.applyRemoteAccountWorkspace({
-              sections,
-              rosters,
-              exams,
-              activeSection: d.activeSection || "",
-              updatedAt: d.updatedAt || ""
-            });
-          }
-        },
-        (error) => {
-          console.warn("Account workspace sync listener error:", error);
-        }
-      );
-
-      // 2. Real-time listener for Graded OMR Sheets & Scores under the same Account / Google Account
-      const colRef = collection(cloud.db, "artifacts", cloud.appId, "public", "data", "markbook_accounts", safeScope, "graded_omr_sheets");
-      cloud.unsubscribeScans = onSnapshot(
-        colRef,
-        (snapshot) => {
-          if (typeof window.mergeCloudGradedSheets === "function") {
-            const incoming = [];
-            snapshot.forEach((docSnap) => {
-              const d = docSnap.data();
-              let parsedAnswers = {};
-              try {
-                parsedAnswers = d.answersJson ? JSON.parse(d.answersJson) : {};
-              } catch (e) {
-                parsedAnswers = {};
-              }
-              incoming.push({
-                id: d.id || docSnap.id,
-                examId: d.examId || "",
-                examTitle: d.examTitle || "",
-                section: d.section || "",
-                roll: d.roll || "",
-                studentName: d.studentName || "",
-                score: Number(d.score || 0),
-                correctCount: Number(d.correctCount || 0),
-                incorrectCount: Number(d.incorrectCount || 0),
-                unansweredCount: Number(d.unansweredCount || 0),
-                totalItems: Number(d.totalItems || 0),
-                percentage: Number(d.percentage || 0),
-                answers: parsedAnswers,
-                annotatedImage: d.annotatedImage || "",
-                timestamp: d.timestamp || ""
-              });
-            });
-            window.mergeCloudGradedSheets(incoming);
-          }
-        },
-        (error) => {
-          console.warn("Cloud graded OMR listener error:", error);
-        }
-      );
-    };
-
-    window.attachCloudScanListener = window.attachAccountCloudSync;
-
-    initCloudStorage();
+    })();
   </script>
   <style>
     :root {
@@ -263,11 +160,9 @@
       overflow-x: hidden;
       background-color: #f1f5f9;
       color: #0f172a;
-      font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       -webkit-tap-highlight-color: transparent;
     }
 
-    /* Safe-area support for iOS devices */
     body.view-ios {
       padding-top: env(safe-area-inset-top);
       padding-bottom: env(safe-area-inset-bottom);
@@ -275,7 +170,6 @@
       padding-right: env(safe-area-inset-right);
     }
 
-    /* Generous touch targets on mobile platforms */
     body.view-android button,
     body.view-android input,
     body.view-android select,
@@ -285,7 +179,6 @@
       min-height: 38px;
     }
 
-    /* Android portrait responsive tab grid */
     body.android-portrait .tab-bar {
       display: grid;
       grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -296,16 +189,14 @@
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 
-    /* Strictly Single-Page A4 OMR Sheet (210mm x 297mm) */
+    /* Full-Page A4 OMR Sheet (210mm x 297mm) */
     .a4-sheet {
       width: 210mm;
       height: 297mm;
-      max-height: 297mm;
-      overflow: hidden;
       background: #ffffff;
       color: #000000;
       box-sizing: border-box;
-      padding: 5.5mm 6.5mm;
+      padding: 6mm 7mm;
       position: relative;
       display: flex;
       flex-direction: column;
@@ -314,20 +205,21 @@
       border: 1px solid #cbd5e1;
       transform: scale(var(--omr-scale));
       transform-origin: top center;
+      overflow: hidden;
     }
 
     .fiducial-corner {
-      width: 4.8mm;
-      height: 4.8mm;
-      border: 2.4mm solid #000000;
+      width: 5mm;
+      height: 5mm;
+      border: 2.5mm solid #000000;
       background: #000000;
       flex-shrink: 0;
     }
 
     .track-square {
-      width: 3.1mm;
-      height: 3.1mm;
-      border: 1.55mm solid #000000;
+      width: 3.2mm;
+      height: 3.2mm;
+      border: 1.6mm solid #000000;
       background: #000000;
       flex-shrink: 0;
     }
@@ -336,7 +228,7 @@
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      border: 1.65px solid #000000;
+      border: 1.8px solid #000000;
       border-radius: 9999px;
       font-weight: 800;
       color: #000000;
@@ -346,11 +238,10 @@
       flex-shrink: 0;
     }
 
-    /* Print styling for strictly single-page A4 sheet output */
     @media print {
       @page {
         size: A4 portrait;
-        margin: 4mm;
+        margin: 5mm;
       }
 
       * {
@@ -371,15 +262,14 @@
         position: fixed;
         left: 0;
         top: 0;
-        width: 202mm;
-        height: 289mm;
-        max-height: 289mm;
-        overflow: hidden;
+        width: 200mm;
+        height: 287mm;
         padding: 4mm 5mm;
         margin: 0;
         border: none;
         box-shadow: none;
         transform: none !important;
+        overflow: hidden;
       }
     }
   </style>
@@ -387,7 +277,7 @@
 <body class="min-h-screen text-slate-900">
   <!-- AUTHENTICATION GATE -->
   <div id="authScreen" class="min-h-screen flex items-center justify-center p-4 bg-gradient-to-br from-blue-950 via-blue-900 to-indigo-900">
-    <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 space-y-5">
+    <div class="w-full max-w-md bg-white rounded-2xl shadow-2xl p-6 space-y-4">
       <div class="text-center space-y-1">
         <div class="inline-flex items-center justify-center w-12 h-12 rounded-xl bg-blue-900 text-amber-300 font-black text-xl shadow">
           MB
@@ -396,8 +286,11 @@
         <p class="text-xs text-slate-500">Cross-Device Classroom Roster, Multi-Part Exam &amp; A4 OMR Scanner</p>
       </div>
 
-      <!-- Step 1: Primary Sign-In & Google Device Account Chooser -->
-      <div id="authPrimaryStep" class="space-y-4">
+      <!-- Inline Auth Feedback -->
+      <div id="authInlineError" class="hidden rounded-xl bg-amber-50 border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-900"></div>
+
+      <!-- Step 1: Primary Sign-In & Google Account Selection -->
+      <div id="authPrimaryStep" class="space-y-3.5">
         <button
           type="button"
           onclick="signInWithGoogleChooser()"
@@ -409,40 +302,53 @@
             <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
             <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
           </svg>
-          <span>Continue with Google</span>
+          <span>Continue with Google Account</span>
         </button>
 
-        <!-- Device Google & Teacher Accounts Chooser -->
-        <div id="googlePickerBox" class="hidden space-y-2.5 border border-blue-200 rounded-xl p-3.5 bg-blue-50/70">
+        <!-- Device Google Account Picker (Click-to-Select Only, No Typing) -->
+        <div id="googlePickerBox" class="hidden rounded-2xl border border-blue-200 bg-blue-50/70 p-3.5 space-y-2.5">
           <div class="flex items-center justify-between">
-            <div class="flex items-center gap-2">
-              <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
-                <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
-                <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
-                <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
-              </svg>
-              <span class="text-xs font-extrabold text-blue-950">Choose a Google Account on This Device</span>
-            </div>
-            <button type="button" onclick="cancelGoogleAccountPicker()" class="text-[11px] font-bold text-slate-500 hover:text-slate-800">
-              Close
-            </button>
+            <span class="text-xs font-extrabold text-blue-950">Choose an account on this device</span>
+            <button type="button" onclick="cancelGoogleAccountPicker()" class="text-[11px] font-bold text-slate-500 hover:text-slate-800">Close</button>
+          </div>
+          <div id="deviceGoogleAccountsList" class="space-y-1.5"></div>
+        </div>
+
+        <!-- Firebase-Style Google Account Access Confirmation Card -->
+        <div id="googleConfirmConsentBox" class="hidden rounded-2xl border-2 border-blue-800 bg-white p-4 shadow-lg space-y-3">
+          <div class="flex items-center gap-2 text-xs font-extrabold text-blue-950">
+            <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+              <path fill="#4285F4" d="M23.745 12.27c0-.79-.07-1.54-.19-2.27h-11.3v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"/>
+              <path fill="#34A853" d="M12.255 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96h-3.98v3.09C3.515 21.3 7.565 24 12.255 24z"/>
+              <path fill="#FBBC05" d="M5.525 14.29c-.25-.72-.38-1.49-.38-2.29s.14-1.57.38-2.29V6.62h-3.98a11.86 11.86 0 000 10.76l3.98-3.09z"/>
+              <path fill="#EA4335" d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"/>
+            </svg>
+            <span>Confirm Google Account Access</span>
           </div>
 
-          <div id="deviceGoogleAccountsList" class="space-y-1.5"></div>
-
-          <div class="pt-1.5 border-t border-blue-200/80 space-y-1.5">
-            <label class="block text-[11px] font-bold text-blue-900">Use another Google account on this device</label>
-            <div class="flex gap-1.5">
-              <input id="googleAccountInput" type="email" placeholder="" class="flex-1 px-2.5 py-1.5 text-xs bg-white border border-blue-300 rounded-lg outline-none focus:ring-2 focus:ring-blue-600" />
-              <button type="button" onclick="confirmGoogleAccountPicker()" class="px-3 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
-                Next
-              </button>
+          <div class="flex items-center gap-3 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+            <span id="consentAccountAvatar" class="w-9 h-9 rounded-full bg-blue-900 text-amber-300 font-black text-sm flex items-center justify-center shrink-0">G</span>
+            <div class="min-w-0">
+              <div id="consentAccountName" class="text-xs font-extrabold text-slate-900 truncate"></div>
+              <div id="consentAccountEmail" class="text-[11px] font-semibold text-slate-500 truncate"></div>
             </div>
+          </div>
+
+          <p class="text-[11px] text-slate-600 leading-relaxed">
+            Confirm using this Google Account with <strong>MarkBook</strong> to sync your classroom rosters, exams, answer keys, and graded OMR sheets across your devices.
+          </p>
+
+          <div class="flex items-center justify-end gap-2 pt-1">
+            <button type="button" onclick="cancelGoogleConsent()" class="px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold">
+              Cancel
+            </button>
+            <button type="button" onclick="confirmGoogleConsent()" class="px-4 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white text-xs font-extrabold shadow">
+              Confirm &amp; Continue
+            </button>
           </div>
         </div>
 
-        <!-- Saved Device Accounts Quick Switcher -->
+        <!-- Saved Accounts Quick Switcher -->
         <div id="savedAccountsBox" class="hidden space-y-1.5 border border-slate-200 rounded-xl p-3 bg-slate-50">
           <div class="text-[11px] font-bold uppercase tracking-wider text-slate-500">Signed-In Accounts on This Device</div>
           <div id="savedAccountsList" class="space-y-1.5"></div>
@@ -450,30 +356,29 @@
 
         <div class="relative flex items-center">
           <div class="flex-grow border-t border-slate-200"></div>
-          <span class="px-2.5 text-[11px] uppercase text-slate-400 font-semibold">Username / Email</span>
+          <span class="px-2.5 text-[11px] uppercase text-slate-400 font-semibold">Username / Email Login</span>
           <div class="flex-grow border-t border-slate-200"></div>
         </div>
 
         <form id="authForm" onsubmit="handleEmailAuth(event)" class="space-y-3">
-          <div id="registerFieldsWrap" class="hidden space-y-3">
+          <div id="nameFieldWrap" class="hidden space-y-2.5">
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">Display Username</label>
-              <input id="authUsername" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
+              <label class="block text-xs font-semibold text-slate-700 mb-1">Username (Displayed on App)</label>
+              <input id="authName" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
             </div>
             <div>
-              <label class="block text-xs font-semibold text-slate-700 mb-1">School Name</label>
+              <label class="block text-xs font-semibold text-slate-700 mb-1">School</label>
               <input id="authSchool" type="text" placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
             </div>
           </div>
           <div>
-            <label class="block text-xs font-semibold text-slate-700 mb-1">Username or Google Email</label>
+            <label class="block text-xs font-semibold text-slate-700 mb-1">Username or Email</label>
             <input id="authEmail" type="text" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
           </div>
           <div>
             <label class="block text-xs font-semibold text-slate-700 mb-1">Password</label>
             <input id="authPassword" type="password" required placeholder="" class="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:ring-2 focus:ring-blue-600 outline-none" />
           </div>
-          <div id="authInlineError" class="hidden text-xs font-bold text-rose-600"></div>
           <button type="submit" id="authSubmitBtn" class="w-full py-2.5 px-4 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-bold text-sm transition">
             Sign In to Workspace
           </button>
@@ -2351,50 +2256,88 @@
       const listEl = document.getElementById("deviceGoogleAccountsList");
       if (!listEl) return;
       const accounts = getKnownAccounts();
-      if (!accounts.length) {
-        listEl.innerHTML = `
-          <div class="text-[11px] text-slate-600 bg-white border border-blue-100 rounded-lg p-2.5">
-            No cached Google accounts detected yet on this browser. Enter your Google account below to link it to this device.
-          </div>
-        `;
-        return;
-      }
-      listEl.innerHTML = accounts.map(acc => {
+      const cards = accounts.map(acc => {
         const label = acc.username || acc.name || acc.email;
         const emailText = acc.email || label;
         const schoolTag = acc.school ? ` · ${acc.school}` : "";
         return `
-          <button type="button" onclick='selectDeviceGoogleAccount(${JSON.stringify(emailText)}, ${JSON.stringify(label)})'
-            class="w-full px-3 py-2 rounded-lg bg-white hover:bg-blue-100/70 border border-blue-200 flex items-center justify-between gap-2 text-left transition">
-            <div class="min-w-0">
-              <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(label)}</div>
-              <div class="text-[11px] text-slate-600 truncate">${escapeHtml(emailText + schoolTag)}</div>
+          <button type="button" onclick='openGoogleAccountConfirmation(${JSON.stringify(emailText)}, ${JSON.stringify(label)})'
+            class="w-full px-3 py-2.5 rounded-xl bg-white hover:bg-blue-100/80 border border-blue-200 flex items-center justify-between gap-2.5 text-left transition shadow-sm">
+            <div class="flex items-center gap-2.5 min-w-0">
+              <span class="w-8 h-8 rounded-full bg-blue-900 text-amber-300 font-extrabold text-xs flex items-center justify-center shrink-0">
+                ${escapeHtml(label.slice(0, 1).toUpperCase())}
+              </span>
+              <div class="min-w-0">
+                <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(label)}</div>
+                <div class="text-[11px] text-slate-600 truncate">${escapeHtml(emailText + schoolTag)}</div>
+              </div>
             </div>
-            <span class="text-[11px] font-bold text-blue-900 shrink-0">Select</span>
+            <span class="text-[11px] font-bold text-blue-900 shrink-0">Select →</span>
           </button>
         `;
       }).join("");
+
+      listEl.innerHTML = cards + `
+        <button type="button" onclick="launchNativeGoogleAccountSelector()"
+          class="w-full px-3 py-2.5 rounded-xl bg-white hover:bg-slate-50 border border-dashed border-blue-300 flex items-center gap-2.5 text-left transition">
+          <span class="w-8 h-8 rounded-full bg-blue-100 text-blue-900 font-extrabold text-sm flex items-center justify-center shrink-0">+</span>
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-blue-950">Use another Google account on this device</div>
+            <div class="text-[10px] text-slate-500">Opens Google account selection prompt</div>
+          </div>
+        </button>
+      `;
     }
 
+    let pendingGoogleConsent = null;
     let pendingGoogleOnboarding = null;
 
-    async function signInWithGoogleChooser() {
-      safeRemoveItem(ACTIVE_SESSION_KEY);
-      // Try native Google Account Chooser popup first if Firebase Google Auth is configured
+    async function launchNativeGoogleAccountSelector() {
       if (typeof window.triggerDeviceGooglePopup === "function") {
-        const popupProfile = await window.triggerDeviceGooglePopup();
-        if (popupProfile && popupProfile.email) {
-          selectDeviceGoogleAccount(popupProfile.email, popupProfile.displayName || popupProfile.email.split("@")[0]);
-          return;
+        const popupResult = await window.triggerDeviceGooglePopup();
+        if (popupResult && popupResult.email) {
+          cancelGoogleAccountPicker();
+          openGoogleAccountConfirmation(
+            popupResult.email,
+            popupResult.displayName || popupResult.email.split("@")[0]
+          );
+          return true;
         }
       }
-      // Always show the Device Google Accounts Chooser box
+
+      // Show device account chooser when popup is unavailable or unauthorized in preview iframe
       const picker = document.getElementById("googlePickerBox");
-      const input = document.getElementById("googleAccountInput");
       renderDeviceGoogleChooserList();
       if (picker) {
         picker.classList.remove("hidden");
-        if (input) input.focus();
+      }
+      const errEl = document.getElementById("authInlineError");
+      if (errEl) {
+        errEl.textContent = "Select a saved account above or use Username / Email below (Google OAuth popup requires an authorized domain).";
+        errEl.classList.remove("hidden");
+      }
+      return false;
+    }
+
+    async function signInWithGoogleChooser() {
+      safeRemoveItem(ACTIVE_SESSION_KEY);
+      cancelGoogleConsent();
+      const errEl = document.getElementById("authInlineError");
+      if (errEl) errEl.classList.add("hidden");
+
+      const accounts = getKnownAccounts();
+
+      // If no cached Google accounts are stored yet on this browser, attempt Google OAuth account selector first
+      if (!accounts.length) {
+        await launchNativeGoogleAccountSelector();
+        return;
+      }
+
+      // Display the Firebase-style Google Device Account Chooser (click-to-select only, no typing)
+      const picker = document.getElementById("googlePickerBox");
+      renderDeviceGoogleChooserList();
+      if (picker) {
+        picker.classList.remove("hidden");
       }
     }
 
@@ -2403,56 +2346,84 @@
       if (picker) picker.classList.add("hidden");
     }
 
-    function confirmGoogleAccountPicker() {
-      const input = document.getElementById("googleAccountInput");
-      const cleanEmail = (input && input.value ? input.value : "").trim();
-      if (!cleanEmail) {
-        showToast("Please select a Google account on this device or enter its email.");
-        return;
+    function openGoogleAccountConfirmation(email, suggestedName) {
+      const cleanEmail = String(email || "").trim();
+      if (!cleanEmail) return;
+      const displayName = String(suggestedName || cleanEmail.split("@")[0]).trim();
+      pendingGoogleConsent = {
+        email: cleanEmail,
+        suggestedName: displayName
+      };
+
+      cancelGoogleAccountPicker();
+      const consentBox = document.getElementById("googleConfirmConsentBox");
+      if (consentBox) {
+        document.getElementById("consentAccountAvatar").textContent = displayName.slice(0, 1).toUpperCase();
+        document.getElementById("consentAccountName").textContent = displayName;
+        document.getElementById("consentAccountEmail").textContent = cleanEmail;
+        consentBox.classList.remove("hidden");
       }
-      selectDeviceGoogleAccount(cleanEmail, cleanEmail.split("@")[0]);
+    }
+
+    function cancelGoogleConsent() {
+      pendingGoogleConsent = null;
+      const consentBox = document.getElementById("googleConfirmConsentBox");
+      if (consentBox) consentBox.classList.add("hidden");
+    }
+
+    function confirmGoogleConsent() {
+      if (!pendingGoogleConsent) return;
+      const { email, suggestedName } = pendingGoogleConsent;
+      pendingGoogleConsent = null;
+      const consentBox = document.getElementById("googleConfirmConsentBox");
+      if (consentBox) consentBox.classList.add("hidden");
+      selectDeviceGoogleAccount(email, suggestedName);
     }
 
     function selectDeviceGoogleAccount(email, suggestedName) {
       const cleanEmail = String(email || "").trim();
+      if (!cleanEmail) return;
       const scope = normalizeScope(cleanEmail);
-      const existing = getKnownAccounts().find(a => normalizeScope(a.scope) === scope || normalizeScope(a.email) === scope);
+      const existing = getKnownAccounts().find(a => normalizeScope(a.scope) === scope);
 
-      // If teacher already completed Username, School, and Password setup, sign them in immediately
       if (existing && existing.username && existing.school && existing.password) {
-        cancelGoogleAccountPicker();
-        activateSession({
+        const userObj = {
           username: existing.username,
           name: existing.username,
-          email: existing.email || cleanEmail,
+          email: cleanEmail,
           school: existing.school,
-          scope: existing.scope,
+          password: existing.password,
+          scope: scope,
           provider: "google"
-        });
+        };
+        recordKnownAccount(userObj);
+        activateSession(userObj);
         return;
       }
 
-      // Otherwise prompt the teacher for Username (displayed on app), School, and Password
       pendingGoogleOnboarding = {
         email: cleanEmail,
-        suggestedUsername: (existing && existing.username) || suggestedName || cleanEmail.split("@")[0],
-        school: (existing && existing.school) || ""
+        suggestedName: suggestedName || (existing && existing.username) || cleanEmail.split("@")[0]
       };
-      cancelGoogleAccountPicker();
-      document.getElementById("authPrimaryStep").classList.add("hidden");
+
+      const primaryStep = document.getElementById("authPrimaryStep");
       const setupForm = document.getElementById("teacherProfileSetupForm");
-      setupForm.classList.remove("hidden");
-      document.getElementById("setupGoogleEmailLabel").textContent = cleanEmail;
-      document.getElementById("setupUsernameInput").value = pendingGoogleOnboarding.suggestedUsername;
-      document.getElementById("setupSchoolInput").value = pendingGoogleOnboarding.school;
+      if (primaryStep) primaryStep.classList.add("hidden");
+      if (setupForm) setupForm.classList.remove("hidden");
+
+      const emailLabel = document.getElementById("setupGoogleEmailLabel");
+      if (emailLabel) emailLabel.textContent = cleanEmail;
+      document.getElementById("setupUsernameInput").value = pendingGoogleOnboarding.suggestedName;
+      document.getElementById("setupSchoolInput").value = (existing && existing.school) || "";
       document.getElementById("setupPasswordInput").value = "";
-      document.getElementById("setupUsernameInput").focus();
     }
 
     function cancelTeacherProfileSetup() {
       pendingGoogleOnboarding = null;
-      document.getElementById("teacherProfileSetupForm").classList.add("hidden");
-      document.getElementById("authPrimaryStep").classList.remove("hidden");
+      const primaryStep = document.getElementById("authPrimaryStep");
+      const setupForm = document.getElementById("teacherProfileSetupForm");
+      if (setupForm) setupForm.classList.add("hidden");
+      if (primaryStep) primaryStep.classList.remove("hidden");
     }
 
     function completeTeacherProfileSetup(e) {
@@ -2461,12 +2432,9 @@
       const username = document.getElementById("setupUsernameInput").value.trim();
       const school = document.getElementById("setupSchoolInput").value.trim();
       const password = document.getElementById("setupPasswordInput").value;
-      if (!username || !school || !password) {
-        showToast("Please complete your Username, School, and Password.");
-        return;
-      }
+      if (!username || !school || !password) return;
 
-      const savedAcc = recordKnownAccount({
+      const userObj = recordKnownAccount({
         username: username,
         name: username,
         email: pendingGoogleOnboarding.email,
@@ -2477,34 +2445,17 @@
       });
 
       pendingGoogleOnboarding = null;
-      document.getElementById("teacherProfileSetupForm").classList.add("hidden");
-      document.getElementById("authPrimaryStep").classList.remove("hidden");
-
-      activateSession({
-        username: savedAcc.username,
-        name: savedAcc.username,
-        email: savedAcc.email,
-        school: savedAcc.school,
-        scope: savedAcc.scope,
-        provider: "google"
-      });
-      pushCloudAction({
-        action: "save_profile",
-        profile: {
-          username: savedAcc.username,
-          email: savedAcc.email,
-          school: savedAcc.school
-        }
-      });
+      cancelTeacherProfileSetup();
+      activateSession(userObj);
+      pushCloudAction({ action: "save_profile", profile: userObj });
     }
 
     function toggleAuthMode() {
       state.authMode = state.authMode === "login" ? "register" : "login";
-      const regWrap = document.getElementById("registerFieldsWrap");
-      if (regWrap) regWrap.classList.toggle("hidden", state.authMode !== "register");
-      document.getElementById("authInlineError").classList.add("hidden");
+      const wrap = document.getElementById("nameFieldWrap");
+      if (wrap) wrap.classList.toggle("hidden", state.authMode !== "register");
       document.getElementById("authSubmitBtn").textContent =
-        state.authMode === "register" ? "Create Teacher Account & Sign In" : "Sign In to Workspace";
+        state.authMode === "register" ? "Create Account & Sign In" : "Sign In to Workspace";
       document.getElementById("toggleAuthModeBtn").textContent =
         state.authMode === "register" ? "Already have an account? Sign In" : "Need an account? Register";
     }
@@ -2513,75 +2464,42 @@
       e.preventDefault();
       const identifier = document.getElementById("authEmail").value.trim();
       const password = document.getElementById("authPassword").value;
-      const errBox = document.getElementById("authInlineError");
-      errBox.classList.add("hidden");
-      if (!identifier || !password) return;
+      if (!identifier) return;
 
-      const accounts = getKnownAccounts();
-      const idLower = identifier.toLowerCase();
+      const known = getKnownAccounts();
+      const matched = known.find(a =>
+        a.email.toLowerCase() === identifier.toLowerCase() ||
+        (a.username && a.username.toLowerCase() === identifier.toLowerCase())
+      );
 
-      if (state.authMode === "login") {
-        const matched = accounts.find(a =>
-          String(a.username || "").toLowerCase() === idLower ||
-          String(a.email || "").toLowerCase() === idLower
-        );
-        if (matched && matched.password && matched.password !== password) {
-          errBox.textContent = "Incorrect password for this username/email.";
-          errBox.classList.remove("hidden");
+      if (state.authMode === "login" && matched) {
+        if (matched.password && matched.password !== password) {
+          const errEl = document.getElementById("authInlineError");
+          if (errEl) {
+            errEl.textContent = "Incorrect password for this account. Try again or select your Google account above.";
+            errEl.classList.remove("hidden");
+          }
           return;
         }
-        const userObj = matched
-          ? {
-              username: matched.username || matched.name || identifier,
-              name: matched.username || matched.name || identifier,
-              email: matched.email || identifier,
-              school: matched.school || "",
-              scope: matched.scope,
-              provider: "password"
-            }
-          : recordKnownAccount({
-              username: identifier.includes("@") ? identifier.split("@")[0] : identifier,
-              name: identifier.includes("@") ? identifier.split("@")[0] : identifier,
-              email: identifier,
-              school: "",
-              password: password,
-              scope: normalizeScope(identifier),
-              provider: "password"
-            });
-        activateSession(userObj);
+        activateSession(matched);
         return;
       }
 
-      // Register mode
-      const username = (document.getElementById("authUsername")?.value || "").trim() ||
-        (identifier.includes("@") ? identifier.split("@")[0] : identifier);
-      const school = (document.getElementById("authSchool")?.value || "").trim();
+      const username = (document.getElementById("authName")?.value || "").trim() || (matched && matched.username) || identifier.split("@")[0];
+      const school = (document.getElementById("authSchool")?.value || "").trim() || (matched && matched.school) || "";
+      const email = matched ? matched.email : (identifier.includes("@") ? identifier : `${normalizeScope(identifier)}@markbook.local`);
 
-      const savedAcc = recordKnownAccount({
+      const userObj = recordKnownAccount({
         username: username,
         name: username,
-        email: identifier,
+        email: email,
         school: school,
         password: password,
-        scope: normalizeScope(identifier),
-        provider: "register"
+        scope: normalizeScope(email),
+        provider: state.authMode
       });
-      activateSession({
-        username: savedAcc.username,
-        name: savedAcc.username,
-        email: savedAcc.email,
-        school: savedAcc.school,
-        scope: savedAcc.scope,
-        provider: "register"
-      });
-      pushCloudAction({
-        action: "save_profile",
-        profile: {
-          username: savedAcc.username,
-          email: savedAcc.email,
-          school: savedAcc.school
-        }
-      });
+      activateSession(userObj);
+      pushCloudAction({ action: "save_profile", profile: userObj });
     }
 
     function enterOfflinePreview() {
@@ -2589,18 +2507,17 @@
         username: "Offline Preview Teacher",
         name: "Offline Preview Teacher",
         email: "offline_preview@local",
-        school: "",
+        school: "Local Preview",
         scope: "offline_preview_local",
         provider: "offline"
       });
-      showToast("Offline Preview Mode active — all data is stored locally in this session.");
     }
 
     function activateSession(userObj) {
       state.user = userObj;
       safeSetItem(ACTIVE_SESSION_KEY, JSON.stringify(userObj));
 
-      const ws = loadLocalWorkspace(userObj.scope);
+      const ws = loadLocalWorkspace(userObj.scope || userObj.email);
       state.sections = ws.sections;
       state.rosters = ws.rosters;
       state.exams = ws.exams;
@@ -2613,39 +2530,40 @@
       state.lastSyncedAt = ws.lastSyncedAt || "";
 
       const authEl = document.getElementById("authScreen");
-      const shellEl = document.getElementById("appShell");
+      const appEl = document.getElementById("appShell");
       if (authEl) authEl.classList.add("hidden");
-      if (shellEl) shellEl.classList.remove("hidden");
-
-      const idLabel = document.getElementById("userIdentityLabel");
-      if (idLabel) {
-        if (isOfflineSession()) {
-          idLabel.textContent = "Offline Preview Mode (Local Session Only)";
-        } else {
-          const displayUser = userObj.username || userObj.name || userObj.email;
-          const schoolSuffix = userObj.school ? ` · ${userObj.school}` : "";
-          idLabel.textContent = `${displayUser} (${userObj.email})${schoolSuffix}`;
-        }
-      }
+      if (appEl) appEl.classList.remove("hidden");
 
       const offlineBadge = document.getElementById("offlineModeBadge");
       if (offlineBadge) {
-        offlineBadge.classList.toggle("hidden", !isOfflineSession());
+        offlineBadge.classList.toggle("hidden", userObj.provider !== "offline");
       }
 
+      const idLabel = document.getElementById("userIdentityLabel");
+      if (idLabel) {
+        if (userObj.provider === "offline") {
+          idLabel.textContent = "Offline Preview Mode (Local Session)";
+        } else {
+          const displayUser = userObj.username || userObj.name || userObj.email;
+          const schoolSuffix = userObj.school ? ` · ${userObj.school}` : "";
+          idLabel.textContent = `${displayUser}${schoolSuffix} (${userObj.email})`;
+        }
+      }
+
+      const syncInd = document.getElementById("syncIndicator");
+      if (syncInd) {
+        syncInd.textContent = userObj.provider === "offline" ? "Local Only" : "Auto 20s";
+      }
+
+      applyDeviceViewMode();
       renderAll();
       switchTab("exams");
 
-      if (isOfflineSession()) {
-        stopAutoSyncLoop();
-        if (typeof window.detachAccountCloudSync === "function") {
-          window.detachAccountCloudSync();
+      if (userObj.provider !== "offline") {
+        const scope = normalizeScope(userObj.scope || userObj.email);
+        if (typeof window.startAccountCloudListeners === "function") {
+          window.startAccountCloudListeners(scope);
         }
-      } else {
-        if (typeof window.attachAccountCloudSync === "function") {
-          window.attachAccountCloudSync(userObj.scope);
-        }
-        window.pushCurrentWorkspaceToAccountCloud();
         startAutoSyncLoop();
         if (navigator.onLine) {
           performFullCloudSync(false);
@@ -2656,9 +2574,6 @@
     function signOutUser() {
       stopAutoSyncLoop();
       stopCameraFeed();
-      if (typeof window.detachAccountCloudSync === "function") {
-        window.detachAccountCloudSync();
-      }
       state.user = null;
       safeRemoveItem(ACTIVE_SESSION_KEY);
       document.getElementById("appShell").classList.add("hidden");
@@ -2726,11 +2641,10 @@
     window.addEventListener("orientationchange", () => setTimeout(applyDeviceViewMode, 150));
 
     // =========================================================================
-    // CROSS-DEVICE AUTO-SYNC (SKIPPED IN OFFLINE PREVIEW MODE)
+    // CROSS-DEVICE AUTO-SYNC (EVERY 20 SECONDS + FOCUS + ONLINE)
     // =========================================================================
     function startAutoSyncLoop() {
       stopAutoSyncLoop();
-      if (isOfflineSession()) return;
       state.syncTimer = setInterval(() => {
         if (state.user && !isOfflineSession() && navigator.onLine) {
           performFullCloudSync(false);
@@ -2756,49 +2670,22 @@
     });
 
     async function performFullCloudSync(showNotice) {
-      if (isOfflineSession()) {
-        if (showNotice) showToast("Offline Preview Mode is active — changes are saved locally.");
+      if (!state.user || isOfflineSession()) {
+        if (showNotice) showToast("Offline Preview Mode: changes are saved locally in this session.");
         return;
       }
-      if (!state.user) return;
+
+      window.pushCurrentWorkspaceToAccountCloud();
+
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
+        if (showNotice) showToast("Workspace synced across your signed-in account.");
+        return;
+      }
+
       const indicator = document.getElementById("syncIndicator");
       if (indicator) indicator.textContent = "Syncing...";
 
       const scope = normalizeScope(state.user.scope || state.user.email);
-
-      // 1. Real-Time Account Cloud Sync (Firebase Firestore keyed by normalized Account / Google Account)
-      let firestoreSynced = false;
-      if (typeof window.attachAccountCloudSync === "function") {
-        window.attachAccountCloudSync(scope);
-      }
-      if (typeof window.saveWorkspaceToCloud === "function") {
-        firestoreSynced = await window.saveWorkspaceToCloud(scope, {
-          sections: state.sections,
-          rosters: state.rosters,
-          exams: state.exams,
-          activeSection: state.activeSection
-        });
-      }
-      if (typeof window.saveScanRecordToCloud === "function" && state.scans.length) {
-        for (const sc of state.scans) {
-          await window.saveScanRecordToCloud(sc, scope);
-        }
-      }
-
-      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
-        if (firestoreSynced) {
-          state.lastSyncedAt = new Date().toLocaleTimeString();
-          saveLocalWorkspace(true);
-          renderExamDetailsHub();
-          if (indicator) indicator.textContent = "Account Synced";
-          if (showNotice) showToast(`Synced across all devices signed in as ${state.user.email}.`);
-        } else {
-          if (indicator) indicator.textContent = navigator.onLine ? "Auto 20s" : "Offline";
-          if (showNotice) showToast("Saved locally on this device.");
-        }
-        return;
-      }
-
       try {
         const res = await fetch(GAS_WEB_APP_URL, {
           method: "POST",
@@ -2811,7 +2698,7 @@
             sections: state.sections,
             rosters: state.rosters,
             exams: state.exams,
-            scans: state.scans
+            scans: state.scans.map(s => Object.assign({}, s, { annotatedImage: "" }))
           })
         });
 
@@ -2823,7 +2710,7 @@
             saveLocalWorkspace(true);
             renderAll();
             if (indicator) indicator.textContent = "Synced";
-            if (showNotice) showToast(`Workspace synced across devices for ${state.user.email}.`);
+            if (showNotice) showToast("Workspace synced across devices.");
             return;
           }
         }
@@ -2850,7 +2737,7 @@
         }
       }
 
-      if (indicator) indicator.textContent = firestoreSynced ? "Account Synced" : (navigator.onLine ? "Auto 20s" : "Offline");
+      if (indicator) indicator.textContent = navigator.onLine ? "Auto 20s" : "Offline";
     }
 
     function mergeCloudWorkspace(cloud) {
@@ -2875,10 +2762,11 @@
         const examMap = new Map();
         state.exams.forEach(ex => examMap.set(ex.id, ex));
         cloud.exams.forEach(ex => {
-          if (!ex || !ex.id) return;
-          const localEx = examMap.get(ex.id);
-          if (!localEx || new Date(ex.updatedAt || 0) >= new Date(localEx.updatedAt || 0)) {
-            examMap.set(ex.id, ex);
+          if (ex && ex.id) {
+            const existing = examMap.get(ex.id);
+            if (!existing || (ex.updatedAt || "") >= (existing.updatedAt || "")) {
+              examMap.set(ex.id, ex);
+            }
           }
         });
         state.exams = Array.from(examMap.values());
@@ -2890,11 +2778,10 @@
         cloud.scans.forEach(sc => {
           if (sc && sc.id) {
             const existing = scanMap.get(sc.id);
-            if (!existing || (sc.annotatedImage && !existing.annotatedImage) || (sc.timestamp > (existing.timestamp || ""))) {
-              scanMap.set(sc.id, Object.assign({}, existing || {}, sc, {
-                annotatedImage: sc.annotatedImage || (existing && existing.annotatedImage) || ""
-              }));
+            if (existing && existing.annotatedImage && !sc.annotatedImage) {
+              sc.annotatedImage = existing.annotatedImage;
             }
+            scanMap.set(sc.id, sc);
           }
         });
         state.scans = Array.from(scanMap.values());
@@ -2906,10 +2793,8 @@
     }
 
     async function pushCloudAction(payload) {
-      if (isOfflineSession()) return;
-      if (!state.user || !GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) {
-        return;
-      }
+      if (!state.user || isOfflineSession()) return;
+      if (!GAS_WEB_APP_URL || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR_DEPLOYMENT_ID")) return;
       if (!navigator.onLine) return;
       try {
         await fetch(GAS_WEB_APP_URL, {
@@ -2957,8 +2842,24 @@
     }
 
     // =========================================================================
-    // SECTIONS & ROSTER MANAGEMENT (MAX 5-DIGIT ROLL NUMBER)
+    // SECTIONS & ROSTER MANAGEMENT (2–8 DIGIT ROLL NUMBERS)
     // =========================================================================
+    function sanitizeRollDigits(raw, maxDigits = 8) {
+      return String(raw || "").replace(/\D/g, "").slice(0, maxDigits);
+    }
+
+    function getExamRollDigits(examObj) {
+      const target = examObj || state.currentExam || {};
+      const val = parseInt(target.rollDigits, 10);
+      return Number.isFinite(val) ? Math.max(2, Math.min(8, val)) : 5;
+    }
+
+    function formatRollForExam(raw, digitsCount) {
+      const len = Math.max(2, Math.min(8, parseInt(digitsCount, 10) || getExamRollDigits()));
+      const clean = sanitizeRollDigits(raw, len);
+      return clean ? clean.padStart(len, "0") : "";
+    }
+
     function onActiveSectionChange(secName) {
       state.activeSection = secName || "";
       if (state.activeSection && !state.currentExam.section) {
@@ -2999,7 +2900,7 @@
 
     function promptDeleteSection(secName) {
       if (!secName) {
-        showToast("Please select a section to delete first.");
+        showToast("Select a section first before deleting.");
         return;
       }
       state.pendingDeleteSection = secName;
@@ -3027,50 +2928,28 @@
         state.currentExam.section = state.activeSection;
       }
 
-      cancelDeleteSection();
+      state.pendingDeleteSection = "";
+      document.getElementById("deleteSectionConfirmBar").classList.add("hidden");
       saveLocalWorkspace();
       renderAll();
       pushCloudAction({ action: "delete_section", sectionName: secName });
       showToast(`Deleted section "${secName}".`);
     }
 
-    function getExamRollDigits() {
-      const d = parseInt(state.currentExam && state.currentExam.rollDigits, 10);
-      return Number.isNaN(d) ? 5 : Math.max(2, Math.min(8, d));
-    }
-
-    function sanitizeRollDigits(raw, maxLen = 8) {
-      return String(raw || "").replace(/\D/g, "").slice(0, maxLen);
-    }
-
-    function normalizeRoll5(raw) {
-      const digits = sanitizeRollDigits(raw, 8);
-      return digits ? digits.padStart(5, "0") : "";
-    }
-
-    function formatRollForExam(raw, digitCount) {
-      const len = Math.max(2, Math.min(8, Number(digitCount) || getExamRollDigits()));
-      const digits = sanitizeRollDigits(raw, 8);
-      if (!digits) return "";
-      return digits.length >= len ? digits.slice(-len) : digits.padStart(len, "0");
-    }
-
     function addStudentToRoster() {
       const secName = document.getElementById("rosterSectionSelect").value || state.activeSection;
       if (!secName) {
-        showToast("Please create or select a section first.");
+        showToast("Create or select a section first.");
         return;
       }
-      const rawRoll = document.getElementById("studentRollInput").value;
-      const roll = sanitizeRollDigits(rawRoll, 8);
+      const digits = getExamRollDigits();
+      const rawRoll = sanitizeRollDigits(document.getElementById("studentRollInput").value, 8);
+      const roll = rawRoll.length >= digits ? rawRoll : rawRoll.padStart(digits, "0");
       const name = document.getElementById("studentNameInput").value.trim();
-      if (!roll || !name) {
-        showToast("Please enter a valid numeric Roll Number (1–8 digits) and Learner Full Name.");
-        return;
-      }
+      if (!rawRoll || !name) return;
 
       if (!state.rosters[secName]) state.rosters[secName] = [];
-      const idx = state.rosters[secName].findIndex(s => sanitizeRollDigits(s.roll, 8) === roll);
+      const idx = state.rosters[secName].findIndex(s => String(s.roll).trim() === roll);
       if (idx >= 0) {
         state.rosters[secName][idx] = { roll, name };
       } else {
@@ -3088,9 +2967,10 @@
     function importBulkRoster() {
       const secName = document.getElementById("rosterSectionSelect").value || state.activeSection;
       if (!secName) {
-        showToast("Please create or select a section first.");
+        showToast("Create or select a section first.");
         return;
       }
+      const digits = getExamRollDigits();
       const lines = (document.getElementById("bulkRosterTextarea").value || "")
         .split(/\r?\n/)
         .map(l => l.trim())
@@ -3103,20 +2983,21 @@
         let name = "";
         if (line.includes(",")) {
           const parts = line.split(",");
-          roll = sanitizeRollDigits(parts[0].trim(), 8) || String(i + 1);
+          const clean = sanitizeRollDigits(parts[0], 8);
+          roll = clean ? (clean.length >= digits ? clean : clean.padStart(digits, "0")) : String(i + 1).padStart(digits, "0");
           name = parts.slice(1).join(",").trim();
         } else {
-          roll = String(i + 1);
+          roll = String(i + 1).padStart(digits, "0");
           name = line;
         }
         if (name) {
-          const existingIdx = state.rosters[secName].findIndex(s => sanitizeRollDigits(s.roll, 8) === roll);
+          const existingIdx = state.rosters[secName].findIndex(s => String(s.roll).trim() === roll);
           if (existingIdx >= 0) state.rosters[secName][existingIdx] = { roll, name };
           else state.rosters[secName].push({ roll, name });
         }
       });
-      state.rosters[secName].sort((a, b) => String(a.roll).localeCompare(String(b.roll), undefined, { numeric: true }));
 
+      state.rosters[secName].sort((a, b) => String(a.roll).localeCompare(String(b.roll), undefined, { numeric: true }));
       document.getElementById("bulkRosterTextarea").value = "";
       saveLocalWorkspace();
       renderRosterTable();
@@ -3141,18 +3022,64 @@
       return "ABCDEFGHIJ".slice(0, count).split("");
     }
 
+    function getTotalItemsTarget() {
+      const parts = Array.isArray(state.currentExam.parts) ? state.currentExam.parts : [];
+      const sumParts = parts.reduce((sum, p) => sum + (Math.max(1, Number(p.itemCount) || 0)), 0);
+      const raw = parseInt(state.currentExam.totalItemsTarget, 10);
+      if (!Number.isFinite(raw) || raw < 1) {
+        return Math.max(1, Math.min(100, sumParts || 30));
+      }
+      return Math.max(1, Math.min(100, raw));
+    }
+
+    function clampPartsToTotalTarget(targetTotal) {
+      const parts = Array.isArray(state.currentExam.parts) ? state.currentExam.parts : [];
+      if (!parts.length) return;
+      let remaining = Math.max(1, Math.min(100, targetTotal));
+      parts.forEach((p, idx) => {
+        const minReserveForLater = parts.length - idx - 1;
+        const maxForThis = Math.max(1, remaining - minReserveForLater);
+        const current = Math.max(1, Number(p.itemCount) || 1);
+        p.itemCount = Math.min(current, maxForThis);
+        remaining = Math.max(0, remaining - p.itemCount);
+      });
+      if (parts.length === 1) {
+        parts[0].itemCount = Math.max(1, Math.min(100, targetTotal));
+      }
+    }
+
+    function onTotalExamItemsChange(value) {
+      const parsed = parseInt(value, 10);
+      if (!Number.isFinite(parsed)) return;
+      const target = Math.max(1, Math.min(100, parsed));
+      state.currentExam.totalItemsTarget = target;
+      if (state.currentExam.parts.length > target) {
+        state.currentExam.parts = state.currentExam.parts.slice(0, target);
+      }
+      clampPartsToTotalTarget(target);
+      saveLocalWorkspace();
+      renderBuilder();
+    }
+
+    function onRollDigitsChange(value) {
+      const digits = Math.max(2, Math.min(8, parseInt(value, 10) || 5));
+      state.currentExam.rollDigits = digits;
+      saveLocalWorkspace();
+      renderBuilder();
+      renderPrintableSheet();
+      renderScanControls();
+    }
+
     function expandExamItems() {
       const items = [];
       let itemNum = 1;
-      const targetMax = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 100));
+      const targetTotal = getTotalItemsTarget();
       const parts = Array.isArray(state.currentExam.parts) ? state.currentExam.parts : [];
       parts.forEach((part, pIdx) => {
-        const remaining = targetMax - items.length;
-        if (remaining <= 0) return;
-        const count = Math.max(1, Math.min(remaining, Number(part.itemCount) || 1));
+        const count = Math.max(1, Math.min(targetTotal - items.length, Number(part.itemCount) || 1));
         const options = getPartOptions(part);
         for (let i = 0; i < count; i++) {
-          if (itemNum > targetMax) break;
+          if (itemNum > targetTotal) break;
           items.push({
             number: itemNum,
             partIndex: pIdx,
@@ -3184,9 +3111,9 @@
         title: "",
         section: state.activeSection || "",
         rollDigits: 5,
-        totalItemsTarget: 20,
+        totalItemsTarget: 30,
         parts: [
-          { id: "part_" + Date.now(), title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 20 }
+          { id: "part_" + Date.now(), title: "Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 30 }
         ],
         answerKey: {}
       };
@@ -3195,64 +3122,32 @@
       switchTab("builder");
     }
 
-    function onRollDigitsChange(rawVal) {
-      const parsed = parseInt(rawVal, 10);
-      state.currentExam.rollDigits = Number.isNaN(parsed) ? 5 : Math.max(2, Math.min(8, parsed));
-      saveLocalWorkspace();
-      renderPrintableSheet();
-      renderScanControls();
-      showToast(`Roll number set to ${state.currentExam.rollDigits} digits — A4 OMR sheet updated automatically.`);
-    }
-
-    function onTotalExamItemsChange(rawVal) {
-      const parsed = parseInt(rawVal, 10);
-      const target = Number.isNaN(parsed) ? 1 : Math.max(1, Math.min(100, parsed));
-      state.currentExam.totalItemsTarget = target;
-
-      // Clamp existing parts so their combined itemCount never exceeds the typed total items
-      const parts = state.currentExam.parts || [];
-      let remaining = target;
-      parts.forEach((p, idx) => {
-        const minReserve = Math.max(0, parts.length - 1 - idx);
-        const maxForThis = Math.max(1, remaining - minReserve);
-        p.itemCount = Math.max(1, Math.min(maxForThis, Number(p.itemCount) || 1));
-        remaining = Math.max(0, remaining - p.itemCount);
-      });
-
-      // If only 1 part exists, match it directly to the typed total items
-      if (parts.length === 1) {
-        parts[0].itemCount = target;
-      }
-
-      saveLocalWorkspace();
-      renderBuilder();
-    }
-
     function addExamPart() {
-      const targetTotal = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 30));
-      const parts = state.currentExam.parts || [];
-      let currentAllocated = parts.reduce((sum, p) => sum + (Math.max(1, Number(p.itemCount) || 1)), 0);
-
-      // If all items are already allocated to existing parts, trim the last part by 1 if possible so the new part fits within the typed total
-      if (currentAllocated >= targetTotal) {
-        const lastPart = parts[parts.length - 1];
-        if (lastPart && lastPart.itemCount > 1) {
-          lastPart.itemCount -= 1;
-          currentAllocated -= 1;
-        } else {
-          showToast(`All ${targetTotal} items are already assigned. Increase Total Number of Items first.`);
-          return;
-        }
+      const targetTotal = getTotalItemsTarget();
+      const currentAllocated = expandExamItems().length;
+      if (state.currentExam.parts.length >= targetTotal) {
+        showToast(`Increase Total Number of Items (${targetTotal}) before adding more exam parts.`);
+        return;
       }
 
-      const idx = parts.length + 1;
-      const remaining = Math.max(1, targetTotal - currentAllocated);
-      parts.push({
+      const idx = state.currentExam.parts.length + 1;
+      let newPartCount = targetTotal - currentAllocated;
+      if (newPartCount < 1) {
+        for (let i = state.currentExam.parts.length - 1; i >= 0; i--) {
+          if ((Number(state.currentExam.parts[i].itemCount) || 1) > 1) {
+            state.currentExam.parts[i].itemCount = Number(state.currentExam.parts[i].itemCount) - 1;
+            break;
+          }
+        }
+        newPartCount = 1;
+      }
+
+      state.currentExam.parts.push({
         id: "part_" + Date.now() + "_" + idx,
         title: idx === 2 ? "True or False" : `Part ${idx}`,
         type: idx === 2 ? "tf" : "mcq",
         choicesCount: idx === 2 ? 2 : 4,
-        itemCount: remaining
+        itemCount: newPartCount
       });
       saveLocalWorkspace();
       renderBuilder();
@@ -3277,9 +3172,9 @@
       } else if (field === "choicesCount") {
         part.choicesCount = Math.max(3, Math.min(10, parseInt(value, 10) || 4));
       } else if (field === "itemCount") {
-        const targetTotal = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 100));
+        const targetTotal = getTotalItemsTarget();
         const otherSum = state.currentExam.parts.reduce(
-          (sum, p, i) => (i === index ? sum : sum + (Math.max(1, Number(p.itemCount) || 1))),
+          (sum, p, i) => i === index ? sum : sum + (Math.max(1, Number(p.itemCount) || 1)),
           0
         );
         const maxAllowed = Math.max(1, targetTotal - otherSum);
@@ -3304,20 +3199,26 @@
         state.currentExam.answerKey[k] = ans;
       }
       saveLocalWorkspace();
+      renderBuilder();
     }
 
     function resetAnswerKey() {
       state.currentExam.answerKey = {};
       saveLocalWorkspace();
       renderBuilder();
-      showToast("Answer key cleared.");
     }
 
     function saveCurrentExam() {
       const title = (document.getElementById("examTitleInput").value || "").trim();
       const section = document.getElementById("examSectionSelect").value || state.activeSection || "";
       if (!title) {
-        showToast("Please enter an Exam / Quiz Title before saving.");
+        showToast("Enter an Exam / Quiz Title before saving.");
+        return;
+      }
+      const targetTotal = getTotalItemsTarget();
+      const allocated = expandExamItems().length;
+      if (allocated !== targetTotal) {
+        showToast(`Allocated items (${allocated}) must equal Total Number of Items (${targetTotal}).`);
         return;
       }
       if (!state.currentExam.id) {
@@ -3325,6 +3226,8 @@
       }
       state.currentExam.title = title;
       state.currentExam.section = section;
+      state.currentExam.rollDigits = getExamRollDigits();
+      state.currentExam.totalItemsTarget = targetTotal;
       state.currentExam.updatedAt = new Date().toISOString();
 
       const snapshot = JSON.parse(JSON.stringify(state.currentExam));
@@ -3338,7 +3241,7 @@
       saveLocalWorkspace();
       renderAll();
       pushCloudAction({ action: "save_exam", exam: snapshot });
-      showToast(`Saved "${title}".`);
+      showToast(`Saved "${title}" (${targetTotal} items).`);
       switchTab("details");
     }
 
@@ -3346,6 +3249,9 @@
       const found = state.exams.find(e => e.id === examId);
       if (!found) return;
       state.currentExam = JSON.parse(JSON.stringify(found));
+      state.currentExam.rollDigits = getExamRollDigits(state.currentExam);
+      const sumParts = (state.currentExam.parts || []).reduce((s, p) => s + (Math.max(1, Number(p.itemCount) || 0)), 0);
+      state.currentExam.totalItemsTarget = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || sumParts || 30));
       if (found.section && state.sections.includes(found.section)) {
         state.activeSection = found.section;
       }
@@ -3393,9 +3299,9 @@
       const pct = targetTotal > 0 ? Math.min(100, Math.round((scannedCount / targetTotal) * 100)) : 0;
       document.getElementById("hubScanProgressBar").style.width = `${pct}%`;
 
-      document.getElementById("hubSyncStatusText").textContent = isOfflineSession()
-        ? "Offline Preview (Local)"
-        : (state.lastSyncedAt ? `Last synced at ${state.lastSyncedAt}` : "Auto-sync active");
+      document.getElementById("hubSyncStatusText").textContent = state.lastSyncedAt
+        ? `Last synced at ${state.lastSyncedAt}`
+        : "Auto-sync active";
 
       const scannedRolls = new Set(examScans.map(s => String(s.roll).trim()));
       const absentees = roster.filter(st => !scannedRolls.has(String(st.roll).trim()));
@@ -3444,7 +3350,7 @@
           const parsed = JSON.parse(String(reader.result || "{}"));
           const exam = parsed.exam || parsed;
           if (!exam || !Array.isArray(exam.parts)) {
-            showToast("Invalid exam backup file.");
+            showToast("Invalid exam backup JSON file.");
             return;
           }
           exam.id = exam.id || ("exam_" + Date.now());
@@ -3464,6 +3370,7 @@
           saveLocalWorkspace();
           renderAll();
           switchTab("details");
+          showToast(`Imported exam "${exam.title || "Backup"}".`);
         } catch (e) {
           showToast("Could not parse exam backup JSON.");
         }
@@ -3487,7 +3394,6 @@
     }
 
     function confirmDeleteExam(examId) {
-      const removedScans = state.scans.filter(s => s.examId === examId);
       state.exams = state.exams.filter(e => e.id !== examId);
       state.scans = state.scans.filter(s => s.examId !== examId);
       if (state.currentExam.id === examId) {
@@ -3496,70 +3402,40 @@
       state.pendingDeleteExamId = "";
       saveLocalWorkspace();
       renderAll();
-      if (!isOfflineSession() && typeof window.deleteScanRecordFromCloud === "function") {
-        const scope = normalizeScope(state.user.scope || state.user.email);
-        removedScans.forEach(sc => window.deleteScanRecordFromCloud(sc.id, scope));
-      }
       pushCloudAction({ action: "delete_exam", examId: examId });
     }
 
     // =========================================================================
-    // SINGLE-PAGE AUTO-ADJUSTING A4 OMR SHEET ENGINE (FITS STRICTLY ON 1 PAGE)
+    // FULL-PAGE SINGLE-SHEET AUTO-ADJUSTING A4 OMR SHEET
     // =========================================================================
     function computeSinglePageOmrLayout(items) {
-      const total = Math.max(1, items.length);
-      const maxChoices = items.reduce((m, it) => Math.max(m, it.options.length), 2);
-      const distinctHeaders = new Set(items.map(it => `${it.partTitle}|${it.options.join(",")}`)).size;
+      const total = items.length;
+      const maxChoices = items.reduce((m, it) => Math.max(m, it.options.length), 4);
       const rollDigitsCount = getExamRollDigits();
 
-      // Determine column count (2 columns for up to 54 items, 3 columns for 55–100 items when choice count allows)
-      let cols = 2;
-      if (total > 54 && maxChoices <= (rollDigitsCount >= 7 ? 5 : 6)) {
-        cols = 3;
-      }
+      // Use 3 question columns when items > 46 and choices <= 5 so all items fit on 1 A4 page at 14pt+ font
+      const useThreeCols = total > 46 && maxChoices <= 5 && rollDigitsCount <= 6;
+      const cols = useThreeCols ? 3 : 2;
+      const maxRowsPerCol = Math.ceil(total / cols);
 
-      const itemsPerCol = Math.ceil(total / cols);
-      const headersPerCol = Math.max(1, Math.ceil(distinctHeaders / cols));
-      const effectiveRows = itemsPerCol + headersPerCol * 1.1;
+      // Available vertical budget inside the 297mm A4 content area (~238mm = ~900px)
+      const estBlocksPerCol = Math.max(1, Math.ceil(maxRowsPerCol / 5));
+      const estTotalSlots = maxRowsPerCol + estBlocksPerCol * 1.15;
+      const slotPx = Math.floor(870 / Math.max(1, estTotalSlots));
 
-      // Available vertical content height inside A4 sheet (approx 845px at 96dpi after header & anchor bars)
-      const availableHeightPx = 845;
-      const rawRowHeightPx = availableHeightPx / Math.max(1, effectiveRows);
-
-      // Compute optimal bubble diameter, vertical padding, and 14pt–16pt text size so every item fits on 1 page
-      let bubblePx = Math.floor(rawRowHeightPx * 0.78);
-      if (cols === 3) {
-        bubblePx = Math.min(bubblePx, maxChoices >= 6 ? 18 : 20);
-      } else {
-        const extraRollShrink = rollDigitsCount >= 7 ? 2 : (rollDigitsCount === 6 ? 1 : 0);
-        bubblePx = Math.min(bubblePx, (maxChoices >= 8 ? 22 : (maxChoices >= 6 ? 25 : 28)) - extraRollShrink);
-      }
-      bubblePx = Math.max(16, bubblePx);
-
-      const rowPadY = Math.max(0.5, Math.min(3.5, (rawRowHeightPx - bubblePx) / 2));
-
-      // Maintain 14pt–16pt typography when spacious, and scale down cleanly only if high item density requires it
-      let fontPt = 15;
-      if (bubblePx >= 26) fontPt = 16;
-      else if (bubblePx >= 23) fontPt = 15;
-      else if (bubblePx >= 20) fontPt = 14;
-      else fontPt = Math.max(10.5, Math.round((bubblePx * 0.65) * 10) / 10);
-
-      const headerPt = Math.min(16, Math.max(11, fontPt));
-      const numPt = Math.min(16, Math.max(11, fontPt));
-      const gapPx = cols === 3 ? 2 : (maxChoices >= 8 ? 3 : (maxChoices >= 6 ? 4 : 5));
-      const numWidthPx = total >= 100 ? 28 : 22;
+      // Keep typography at 14pt–16pt (18.67px–21.33px) while scaling cleanly to fit 1 page
+      const fontPt = slotPx >= 31 ? 15.5 : (slotPx >= 26 ? 14.5 : 14);
+      const bubblePx = Math.max(18, Math.min(25, slotPx - 4));
+      const numWidthPx = total >= 100 ? 34 : 28;
+      const rowPadY = slotPx >= 30 ? 2 : (slotPx >= 24 ? 1 : 0);
 
       return {
         cols,
-        itemsPerCol,
-        bubblePx,
-        rowPadY,
         fontPt,
-        headerPt,
-        numPt,
-        gapPx,
-        numWidthPx
+        bubblePx,
+        numWidthPx,
+        rowPadY,
+        maxRowsPerCol
       };
     }
 
@@ -3571,13 +3447,11 @@
         colSlices.push(items.slice(c * perCol, (c + 1) * perCol));
       }
 
-      const renderedPartTitles = new Set();
-
       return colSlices.map(slice => {
         const subGroups = [];
         slice.forEach(item => {
           const prev = subGroups[subGroups.length - 1];
-          const sameGroup = prev && prev.partTitle === item.partTitle && prev.partType === item.partType;
+          const sameGroup = prev && prev.partTitle === item.partTitle && prev.partType === item.partType && prev.items.length < 5;
           if (sameGroup) {
             prev.items.push(item);
           } else {
@@ -3593,22 +3467,23 @@
         let lastHeaderSignature = "";
         const blocksHtml = subGroups.map(sg => {
           const isTf = sg.partType === "tf";
-          const headerLabels = isTf ? ["True", "False"] : sg.options;
+          const headerLabels = isTf ? ["T", "F"] : sg.options;
           const sig = `${sg.partTitle}|${headerLabels.join(",")}`;
-          const showPartTitle = sg.partTitle && !renderedPartTitles.has(sg.partTitle);
-          if (showPartTitle) renderedPartTitles.add(sg.partTitle);
+          const showPartTitle = sg.items[0].partTitle && sg.items[0].number === items.find(x => x.partTitle === sg.partTitle)?.number;
 
           const headerHtml = sig !== lastHeaderSignature ? `
-            <div class="flex items-center gap-1.5 flex-wrap" style="padding-top:${Math.max(1, layout.rowPadY)}px;padding-bottom:${Math.max(1, layout.rowPadY)}px;">
-              <div class="flex items-center gap-1">
+            <div style="padding-top:${layout.rowPadY}px;padding-bottom:${layout.rowPadY}px;" class="flex items-center gap-1.5">
+              <div class="flex items-center gap-1 shrink-0" style="min-width:${layout.numWidthPx + 14}px;">
                 <span class="track-square"></span>
-                ${showPartTitle ? `<span style="font-size:${layout.headerPt}pt;font-weight:800;color:#000;line-height:1.1;">${escapeHtml(sg.partTitle)}</span>` : ""}
+                <span style="font-size:${layout.fontPt}pt;font-weight:800;color:#000;line-height:1.05;white-space:nowrap;">${showPartTitle ? escapeHtml(sg.partTitle) : ""}</span>
               </div>
-              <div class="flex items-center" style="gap:${layout.gapPx}px;">
-                ${headerLabels.map(lbl => `
-                  <span style="font-size:${Math.max(10, layout.headerPt - 1)}pt;font-weight:800;min-width:${layout.bubblePx}px;text-align:center;line-height:1.1;">${escapeHtml(lbl)}</span>
-                `).join("")}
-              </div>
+              ${!showPartTitle ? `
+                <div class="flex items-center gap-1">
+                  ${headerLabels.map(lbl => `
+                    <span style="font-size:${layout.fontPt}pt;font-weight:800;width:${layout.bubblePx}px;text-align:center;line-height:1;">${escapeHtml(lbl)}</span>
+                  `).join("")}
+                </div>
+              ` : ""}
             </div>
           ` : "";
           lastHeaderSignature = sig;
@@ -3616,13 +3491,13 @@
           const rowsHtml = sg.items.map(item => {
             const bubblesHtml = isTf
               ? `
-                <div class="flex items-center" style="gap:${Math.max(4, layout.gapPx)}px;">
+                <div class="flex items-center gap-1.5">
                   <span class="omr-bubble" style="width:${layout.bubblePx}px;height:${layout.bubblePx}px;font-size:${layout.fontPt}pt;">T</span>
                   <span class="omr-bubble" style="width:${layout.bubblePx}px;height:${layout.bubblePx}px;font-size:${layout.fontPt}pt;">F</span>
                 </div>
               `
               : `
-                <div class="flex items-center" style="gap:${layout.gapPx}px;">
+                <div class="flex items-center gap-1">
                   ${item.options.map(opt => `
                     <span class="omr-bubble" style="width:${layout.bubblePx}px;height:${layout.bubblePx}px;font-size:${layout.fontPt}pt;">${escapeHtml(opt)}</span>
                   `).join("")}
@@ -3630,10 +3505,10 @@
               `;
 
             return `
-              <div class="flex items-center gap-1.5" style="padding-top:${layout.rowPadY}px;padding-bottom:${layout.rowPadY}px;">
-                <div class="flex items-center gap-1 shrink-0">
+              <div style="padding-top:${layout.rowPadY}px;padding-bottom:${layout.rowPadY}px;" class="flex items-center gap-1.5">
+                <div class="flex items-center gap-1 shrink-0" style="min-width:${layout.numWidthPx + 14}px;">
                   <span class="track-square"></span>
-                  <span style="font-size:${layout.numPt}pt;font-weight:800;min-width:${layout.numWidthPx}px;text-align:right;line-height:1.1;">${item.number}</span>
+                  <span style="font-size:${layout.fontPt}pt;font-weight:800;min-width:${layout.numWidthPx}px;text-align:right;line-height:1;">${item.number}</span>
                 </div>
                 ${bubblesHtml}
               </div>
@@ -3644,7 +3519,7 @@
         }).join("");
 
         return `
-          <div class="flex-1 flex flex-col justify-start px-0.5 min-w-0 overflow-hidden">
+          <div class="flex-1 flex flex-col justify-between px-1 min-w-0">
             ${blocksHtml || `<div class="text-sm text-slate-400 text-center my-auto">Add items in Exam &amp; Answer Key</div>`}
           </div>
         `;
@@ -3661,18 +3536,17 @@
       const sectionText = state.currentExam.section || state.activeSection || "";
       const rollDigitsCount = getExamRollDigits();
 
-      // Auto-adjust Roll Number bubble diameter, font size, and container width based on exam's digit setting (2 to 8 digits)
-      const rollBubblePx = rollDigitsCount >= 8 ? 16 : (rollDigitsCount === 7 ? 18 : (rollDigitsCount === 6 ? 19 : 20));
-      const rollFontPt = rollDigitsCount >= 8 ? 11 : (rollDigitsCount >= 6 ? 12 : 13);
-      const rollBoxWidthPx = Math.max(115, 38 + rollDigitsCount * (rollBubblePx + 2));
-
       const rollDigits = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"];
-      const rollCols = Array.from({ length: rollDigitsCount }, (_, idx) => idx);
+      const rollCols = Array.from({ length: rollDigitsCount }, (_, i) => i);
+      const rollBubblePx = rollDigitsCount >= 7 ? 17 : (rollDigitsCount === 6 ? 19 : 21);
+      const rollFontPt = rollDigitsCount >= 7 ? 12 : (rollDigitsCount === 6 ? 13 : 14);
+      const rollContainerWidth = rollDigitsCount >= 7 ? "188px" : (rollDigitsCount === 6 ? "178px" : "168px");
+
       const rollRowsHtml = rollDigits.map(d => `
         <div class="flex items-center gap-1 py-0.5">
           <div class="flex items-center gap-1 shrink-0">
             <span class="track-square"></span>
-            <span style="font-size:14pt;font-weight:800;width:15px;text-align:center;line-height:1.05;">${d}</span>
+            <span style="font-size:14pt;font-weight:800;width:14px;text-align:center;line-height:1;">${d}</span>
           </div>
           <div class="flex items-center gap-0.5">
             ${rollCols.map(() => `<span class="omr-bubble" style="width:${rollBubblePx}px;height:${rollBubblePx}px;font-size:${rollFontPt}pt;">${d}</span>`).join("")}
@@ -3681,23 +3555,23 @@
       `).join("");
 
       sheet.innerHTML = `
-        <div class="space-y-1.5 shrink-0">
-          <div class="text-center font-extrabold tracking-tight text-black" style="font-size:16pt;line-height:1.2;">
+        <div class="space-y-1.5">
+          <div class="text-center font-bold text-black" style="font-size:16pt;line-height:1.15;">
             ${escapeHtml(examTitle)}
           </div>
 
           <table class="w-full border-collapse border border-slate-700 text-black" style="font-size:14pt;">
             <tbody>
               <tr>
-                <td colspan="2" class="border border-slate-700 px-2.5 py-0.5 font-semibold">
+                <td colspan="2" class="border border-slate-700 px-2 py-1 font-semibold">
                   Name :
                 </td>
               </tr>
               <tr>
-                <td class="border border-slate-700 px-2.5 py-0.5 font-semibold w-3/5">
+                <td class="border border-slate-700 px-2 py-1 font-semibold w-3/5">
                   Grade &amp; Section : <span class="font-bold">${escapeHtml(sectionText)}</span>
                 </td>
-                <td class="border border-slate-700 px-2.5 py-0.5 font-semibold w-2/5">
+                <td class="border border-slate-700 px-2 py-1 font-semibold w-2/5">
                   Score :
                 </td>
               </tr>
@@ -3705,19 +3579,19 @@
           </table>
         </div>
 
-        <div class="flex-1 flex flex-col justify-between mt-1.5 min-h-0 overflow-hidden">
-          <div class="flex items-center justify-between mb-1 shrink-0">
+        <div class="flex-1 flex flex-col justify-between mt-1.5 min-h-0">
+          <div class="flex items-center justify-between mb-1">
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
           </div>
 
           <div class="flex-1 flex items-stretch justify-between gap-1.5 min-h-0 overflow-hidden">
-            <div style="width:${rollBoxWidthPx}px;" class="shrink-0 flex flex-col justify-between border-r border-dashed border-slate-300 pr-1">
+            <div style="width:${rollContainerWidth};" class="shrink-0 flex flex-col justify-between border-r border-dashed border-slate-300 pr-1">
               <div>
-                <div class="text-center font-bold mb-0.5" style="font-size:14pt;">Roll no.</div>
-                <div class="flex justify-end gap-0.5 mb-1">
-                  ${rollCols.map(() => `<span style="width:${rollBubblePx}px;height:${rollBubblePx}px;" class="inline-block border border-slate-800"></span>`).join("")}
+                <div class="text-center font-bold mb-1" style="font-size:14pt;">Roll no.</div>
+                <div class="flex items-center gap-0.5 pl-[30px] mb-1">
+                  ${rollCols.map(() => `<span class="inline-block border border-slate-800" style="width:${rollBubblePx}px;height:${rollBubblePx}px;"></span>`).join("")}
                 </div>
                 <div class="flex flex-col justify-between gap-0.5">
                   ${rollRowsHtml}
@@ -3725,12 +3599,12 @@
               </div>
             </div>
 
-            <div class="flex-1 flex gap-1.5 min-w-0 min-h-0 overflow-hidden">
+            <div class="flex-1 flex gap-1 min-w-0">
               ${buildSheetBlocks(items, layout)}
             </div>
           </div>
 
-          <div class="flex items-center justify-between mt-1 shrink-0">
+          <div class="flex items-center justify-between mt-1">
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
             <span class="fiducial-corner"></span>
@@ -3748,23 +3622,22 @@
   <meta charset="UTF-8" />
   <title>${escapeHtml(state.currentExam.title || "MarkBook_OMR_Sheet")}</title>
   <style>
-    @page { size: A4 portrait; margin: 4mm; }
+    @page { size: A4 portrait; margin: 5mm; }
     * { -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; box-sizing: border-box; }
     body { margin: 0; padding: 0; background: #fff; font-family: system-ui, -apple-system, sans-serif; color: #000; }
-    .a4-sheet { width: 202mm; height: 289mm; max-height: 289mm; overflow: hidden; margin: auto; padding: 4mm 5mm; display: flex; flex-direction: column; justify-content: space-between; }
-    .fiducial-corner { width: 4.8mm; height: 4.8mm; border: 2.4mm solid #000; background: #000; display: inline-block; flex-shrink: 0; }
-    .track-square { width: 3.1mm; height: 3.1mm; border: 1.55mm solid #000; background: #000; display: inline-block; flex-shrink: 0; }
-    .omr-bubble { display: inline-flex; align-items: center; justify-content: center; border: 1.65px solid #000; border-radius: 9999px; font-weight: 800; line-height: 1; flex-shrink: 0; }
+    .a4-sheet { width: 200mm; height: 287mm; margin: auto; padding: 4mm 5mm; display: flex; flex-direction: column; justify-content: space-between; overflow: hidden; }
+    .fiducial-corner { width: 5mm; height: 5mm; border: 2.5mm solid #000; background: #000; display: inline-block; flex-shrink: 0; }
+    .track-square { width: 3.2mm; height: 3.2mm; border: 1.6mm solid #000; background: #000; display: inline-block; flex-shrink: 0; }
+    .omr-bubble { display: inline-flex; align-items: center; justify-content: center; border: 1.8px solid #000; border-radius: 9999px; font-weight: 800; line-height: 1; flex-shrink: 0; }
     table { width: 100%; border-collapse: collapse; }
-    td { border: 1px solid #334155; padding: 3px 8px; font-size: 14pt; font-weight: 600; }
-    .flex { display: flex; } .flex-1 { flex: 1; } .flex-col { flex-direction: column; } .flex-wrap { flex-wrap: wrap; }
-    .items-center { align-items: center; } .items-stretch { align-items: stretch; }
-    .justify-between { justify-content: space-between; } .justify-start { justify-content: flex-start; } .justify-end { justify-content: flex-end; } .justify-center { justify-content: center; }
+    td { border: 1px solid #334155; padding: 4px 8px; font-weight: 600; }
+    .flex { display: flex; } .flex-1 { flex: 1; } .flex-col { flex-direction: column; } .items-center { align-items: center; } .items-stretch { align-items: stretch; }
+    .justify-between { justify-content: space-between; } .justify-center { justify-content: center; }
     .gap-0\\.5 { gap: 2px; } .gap-1 { gap: 4px; } .gap-1\\.5 { gap: 6px; }
-    .px-0\\.5 { padding-left: 2px; padding-right: 2px; } .pr-1 { padding-right: 4px; }
+    .px-1 { padding-left: 4px; padding-right: 4px; } .pr-1 { padding-right: 4px; } .pl-\\[30px\\] { padding-left: 30px; }
     .py-0\\.5 { padding-top: 2px; padding-bottom: 2px; }
-    .mt-1 { margin-top: 4px; } .mt-1\\.5 { margin-top: 6px; } .mb-0\\.5 { margin-bottom: 2px; } .mb-1 { margin-bottom: 4px; } .space-y-1\\.5 > * + * { margin-top: 6px; }
-    .text-center { text-align: center; } .font-bold { font-weight: 700; } .font-extrabold { font-weight: 800; } .font-semibold { font-weight: 600; }
+    .mt-1 { margin-top: 4px; } .mt-1\\.5 { margin-top: 6px; } .mb-1 { margin-bottom: 4px; } .space-y-1\\.5 > * + * { margin-top: 6px; }
+    .text-center { text-align: center; } .font-bold { font-weight: 700; } .font-semibold { font-weight: 600; }
     .w-3\\/5 { width: 60%; } .w-2\\/5 { width: 40%; } .shrink-0 { flex-shrink: 0; } .min-w-0 { min-width: 0; } .min-h-0 { min-height: 0; } .overflow-hidden { overflow: hidden; }
     .border-r { border-right: 1px dashed #cbd5e1; }
   </style>
@@ -3784,7 +3657,6 @@
       renderPrintableSheet();
       const mime = format === "jpeg" ? "image/jpeg" : "image/png";
       const ext = format === "jpeg" ? "jpg" : "png";
-      const rollDigitsCount = getExamRollDigits();
 
       const canvas = document.createElement("canvas");
       canvas.width = 2480;
@@ -3799,15 +3671,15 @@
       const innerW = canvas.width - marginX * 2;
 
       ctx.fillStyle = "#000000";
-      ctx.font = "800 54px sans-serif";
+      ctx.font = "bold 64px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText(state.currentExam.title || "Examination Answer Sheet", canvas.width / 2, topY + 44);
+      ctx.fillText(state.currentExam.title || "Examination Answer Sheet", canvas.width / 2, topY + 52);
       ctx.textAlign = "left";
 
-      const tblTop = topY + 75;
-      const rowH = 72;
+      const tblTop = topY + 86;
+      const rowH = 82;
       ctx.strokeStyle = "#334155";
-      ctx.lineWidth = 3;
+      ctx.lineWidth = 3.5;
       ctx.strokeRect(marginX, tblTop, innerW, rowH * 2);
       ctx.beginPath();
       ctx.moveTo(marginX, tblTop + rowH);
@@ -3816,24 +3688,21 @@
       ctx.lineTo(marginX + innerW * 0.6, tblTop + rowH * 2);
       ctx.stroke();
 
-      ctx.font = "700 44px sans-serif";
-      ctx.fillText("Name :", marginX + 18, tblTop + 48);
+      ctx.font = "700 46px sans-serif";
+      ctx.fillText("Name :", marginX + 22, tblTop + 56);
       const secText = state.currentExam.section || state.activeSection || "";
-      ctx.fillText(`Grade & Section :  ${secText}`, marginX + 18, tblTop + rowH + 48);
-      ctx.fillText("Score :", marginX + innerW * 0.6 + 18, tblTop + rowH + 48);
+      ctx.fillText(`Grade & Section :  ${secText}`, marginX + 22, tblTop + rowH + 56);
+      ctx.fillText("Score :", marginX + innerW * 0.6 + 22, tblTop + rowH + 56);
 
-      const gridTop = tblTop + rowH * 2 + 38;
+      const gridTop = tblTop + rowH * 2 + 42;
       const gridBottom = canvas.height - 95;
-      const anchorSize = 44;
-
-      // Dynamic Roll Number Block width & spacing matching the exam's digit setting (2 to 8 digits)
-      const rollColStep = rollDigitsCount >= 8 ? 48 : (rollDigitsCount >= 6 ? 54 : 58);
-      const rollRadius = rollDigitsCount >= 8 ? 19 : 22;
-      const rollColW = Math.max(330, 145 + rollDigitsCount * rollColStep);
+      const anchorSize = 46;
+      const rollDigitsCount = getExamRollDigits();
+      const rollColW = rollDigitsCount >= 7 ? 590 : (rollDigitsCount === 6 ? 545 : 495);
 
       const anchorPositionsX = [
         marginX + 10,
-        marginX + rollColW + 65,
+        marginX + rollColW + 16,
         marginX + innerW - anchorSize - 10
       ];
 
@@ -3843,105 +3712,114 @@
         ctx.fillRect(ax, gridBottom - anchorSize, anchorSize, anchorSize);
       });
 
-      const contentTop = gridTop + anchorSize + 20;
-      const contentBottom = gridBottom - anchorSize - 20;
+      const contentTop = gridTop + anchorSize + 24;
+      const contentBottom = gridBottom - anchorSize - 24;
       const contentH = contentBottom - contentTop;
 
-      ctx.font = "800 44px sans-serif";
-      ctx.fillText("Roll no.", marginX + 120, contentTop + 32);
+      // Dynamic Digit Roll Number Block (2 to 8 digits)
+      ctx.font = "bold 46px sans-serif";
+      ctx.fillText("Roll no.", marginX + 160, contentTop + 34);
+
+      const rollBoxSize = rollDigitsCount >= 7 ? 48 : 56;
+      const rollStepX = rollDigitsCount >= 7 ? 56 : 66;
+      const rollRadius = rollDigitsCount >= 7 ? 22 : 26;
+      const rollFontPx = rollDigitsCount >= 7 ? 32 : 38;
 
       ctx.strokeStyle = "#1e293b";
-      ctx.lineWidth = 3;
-      const boxW = rollRadius * 2 + 2;
+      ctx.lineWidth = 3.5;
       for (let col = 0; col < rollDigitsCount; col++) {
-        ctx.strokeRect(marginX + 96 + col * rollColStep, contentTop + 45, boxW, boxW);
+        ctx.strokeRect(marginX + 108 + col * rollStepX, contentTop + 54, rollBoxSize, rollBoxSize);
       }
 
-      const rollStep = (contentH - 115) / 10;
+      const rollStepY = (contentH - 135) / 10;
       for (let d = 0; d < 10; d++) {
-        const ry = contentTop + 120 + d * rollStep;
+        const ry = contentTop + 145 + d * rollStepY;
         ctx.fillStyle = "#000000";
-        ctx.fillRect(marginX + 10, ry - 12, 24, 24);
+        ctx.fillRect(marginX + 12, ry - 14, 28, 28);
 
-        ctx.font = "800 43px sans-serif";
-        ctx.fillText(String(d), marginX + 46, ry + 12);
+        ctx.font = "bold 44px sans-serif";
+        ctx.fillText(String(d), marginX + 52, ry + 15);
 
         for (let col = 0; col < rollDigitsCount; col++) {
-          const bx = marginX + 96 + rollRadius + col * rollColStep;
+          const bx = marginX + 108 + rollBoxSize / 2 + col * rollStepX;
           ctx.beginPath();
           ctx.arc(bx, ry, rollRadius, 0, Math.PI * 2);
           ctx.strokeStyle = "#000000";
-          ctx.lineWidth = 3.5;
+          ctx.lineWidth = 4;
           ctx.stroke();
 
-          ctx.font = `800 ${rollDigitsCount >= 8 ? 36 : 42}px sans-serif`;
-          ctx.fillText(String(d), bx - 10, ry + 12);
+          ctx.font = `bold ${rollFontPx}px sans-serif`;
+          ctx.fillText(String(d), bx - (rollFontPx * 0.28), ry + (rollFontPx * 0.34));
         }
       }
 
-      // Single-Page Auto-Scaled Adjacent Choice Items
       const items = expandExamItems();
       const layout = computeSinglePageOmrLayout(items);
-      const qStartX = marginX + rollColW + 20;
-      const qTotalW = innerW - rollColW - 20;
-      const cols = layout.cols;
-      const qColW = (qTotalW - (cols - 1) * 24) / cols;
-      const perCol = Math.ceil(items.length / cols);
+      const colsCount = layout.cols;
+      const qStartX = marginX + rollColW + 24;
+      const qTotalW = innerW - rollColW - 24;
+      const qColW = (qTotalW - (colsCount - 1) * 28) / colsCount;
+      const perCol = Math.ceil(items.length / colsCount);
       const slices = [];
-      for (let c = 0; c < cols; c++) {
+      for (let c = 0; c < colsCount; c++) {
         slices.push(items.slice(c * perCol, (c + 1) * perCol));
       }
 
-      const renderedHeaders = new Set();
-
       slices.forEach((slice, cIdx) => {
-        const cx = qStartX + cIdx * (qColW + 24);
-        const headerCount = new Set(slice.map(x => `${x.partTitle}|${x.options.join(",")}`)).size;
-        const rowStep = Math.min(92, contentH / Math.max(1, slice.length + headerCount + 0.5));
-        const scaleFactor = 3.125; // 2480px / 794px A4 ratio
-        const bubbleRadius = Math.max(18, Math.round((layout.bubblePx / 2) * scaleFactor));
-        const fontPx = Math.max(30, Math.round(layout.fontPt * 2.85));
-        const stepX = Math.max(bubbleRadius * 2 + 8, Math.round((layout.bubblePx + layout.gapPx) * scaleFactor));
-        const adjStartX = cx + (cols === 3 ? 105 : 120);
-
-        let yCursor = contentTop + Math.max(18, rowStep * 0.45);
+        const cx = qStartX + cIdx * (qColW + 28);
+        const estBlocks = Math.max(1, Math.ceil(slice.length / 5));
+        const rowStep = Math.min(96, Math.max(54, contentH / Math.max(1, slice.length + estBlocks * 1.15)));
+        const bubbleR = Math.max(24, Math.min(34, Math.floor(rowStep * 0.38)));
+        const fontPx = Math.max(36, Math.min(48, Math.floor(bubbleR * 1.38)));
+        const optStepX = bubbleR * 2 + 16;
+        let yCursor = contentTop + 26;
         let lastSig = "";
+        let lastTitleShown = "";
 
         slice.forEach(item => {
           const isTf = item.partType === "tf";
-          const labels = isTf ? ["True", "False"] : item.options;
+          const labels = isTf ? ["T", "F"] : item.options;
           const sig = `${item.partTitle}|${labels.join(",")}`;
-          const bOpts = isTf ? ["T", "F"] : item.options;
+          const firstItemOfPart = items.find(x => x.partTitle === item.partTitle)?.number === item.number;
 
           if (sig !== lastSig) {
             ctx.fillStyle = "#000000";
-            ctx.fillRect(cx, yCursor - 11, 22, 22);
-            if (!renderedHeaders.has(item.partTitle)) {
-              renderedHeaders.add(item.partTitle);
-              ctx.font = `800 ${fontPx}px sans-serif`;
-              ctx.fillText(item.partTitle, cx + 30, yCursor + Math.round(fontPx * 0.3));
+            ctx.fillRect(cx, yCursor - 14, 26, 26);
+
+            if (firstItemOfPart && item.partTitle !== lastTitleShown) {
+              ctx.font = `bold ${fontPx}px sans-serif`;
+              ctx.fillText(item.partTitle, cx + 36, yCursor + 12);
+              lastTitleShown = item.partTitle;
+            } else {
+              const bubbleStartX = cx + 118 + bubbleR;
+              labels.forEach((lbl, idx) => {
+                const lx = bubbleStartX + idx * optStepX;
+                ctx.font = `bold ${fontPx}px sans-serif`;
+                ctx.fillText(lbl, lx - 12, yCursor + 12);
+              });
             }
-            yCursor += rowStep;
+            yCursor += rowStep * 0.92;
             lastSig = sig;
           }
 
-          if (yCursor > contentBottom - 10) return;
+          if (yCursor > contentBottom - 16) return;
 
           ctx.fillStyle = "#000000";
-          ctx.fillRect(cx, yCursor - 11, 22, 22);
-          ctx.font = `800 ${fontPx}px sans-serif`;
-          ctx.fillText(String(item.number), cx + 30, yCursor + Math.round(fontPx * 0.32));
+          ctx.fillRect(cx, yCursor - 14, 26, 26);
+          ctx.font = `bold ${fontPx}px sans-serif`;
+          ctx.fillText(String(item.number), cx + 36, yCursor + 14);
 
-          bOpts.forEach((opt, idx) => {
-            const bx = adjStartX + idx * stepX;
+          const bubbleStartX = cx + 118 + bubbleR;
+          labels.forEach((opt, idx) => {
+            const bx = bubbleStartX + idx * optStepX;
             ctx.beginPath();
-            ctx.arc(bx, yCursor, bubbleRadius, 0, Math.PI * 2);
+            ctx.arc(bx, yCursor, bubbleR, 0, Math.PI * 2);
             ctx.strokeStyle = "#000000";
-            ctx.lineWidth = 3.2;
+            ctx.lineWidth = 4;
             ctx.stroke();
 
-            ctx.font = `800 ${Math.max(28, fontPx - 2)}px sans-serif`;
-            ctx.fillText(opt, bx - Math.round(fontPx * 0.28), yCursor + Math.round(fontPx * 0.3));
+            ctx.font = `bold ${fontPx - 2}px sans-serif`;
+            ctx.fillText(opt, bx - 11, yCursor + 13);
           });
 
           yCursor += rowStep;
@@ -3958,11 +3836,6 @@
     function sanitizeFileName(str) {
       return String(str || "MarkBook").replace(/[^a-zA-Z0-9_-]/g, "_");
     }
-
-    // =========================================================================
-    // SCANNER (4-FIDUCIAL + FALLBACK + SIMULATED / MANUAL SCORING)
-    // =========================================================================
-    // Legacy duplicate scanner functions removed; handled by the auto-scan visual preview engine above.
 
     // =========================================================================
     // RENDERERS FOR ALL TABS
@@ -4032,14 +3905,16 @@
       const sortBy = document.getElementById("examSortSelect")?.value || "date_desc";
       const searchQ = (document.getElementById("examSearchInput")?.value || "").trim().toLowerCase();
 
-      const list = state.exams.slice().filter(ex => {
-        if (filterSec && String(ex.section || "").trim() !== filterSec) return false;
-        if (searchQ) {
-          return String(ex.title || "").toLowerCase().includes(searchQ) ||
-            String(ex.section || "").toLowerCase().includes(searchQ);
-        }
-        return true;
-      });
+      let list = state.exams.slice();
+      if (filterSec) {
+        list = list.filter(ex => String(ex.section || "").trim() === filterSec);
+      }
+      if (searchQ) {
+        list = list.filter(ex =>
+          String(ex.title || "").toLowerCase().includes(searchQ) ||
+          String(ex.section || "").toLowerCase().includes(searchQ)
+        );
+      }
 
       if (sortBy === "title_asc") {
         list.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
@@ -4148,35 +4023,27 @@
     function renderBuilder() {
       document.getElementById("examTitleInput").value = state.currentExam.title || "";
       document.getElementById("examSectionSelect").value = state.currentExam.section || state.activeSection || "";
+
       const rollDigitsSel = document.getElementById("rollDigitsSelect");
       if (rollDigitsSel) {
         rollDigitsSel.value = String(getExamRollDigits());
       }
 
-      const parts = state.currentExam.parts || [];
-      const currentAllocated = parts.reduce((sum, p) => sum + (Math.max(1, Number(p.itemCount) || 1)), 0);
-      if (!state.currentExam.totalItemsTarget || state.currentExam.totalItemsTarget < currentAllocated) {
-        state.currentExam.totalItemsTarget = Math.max(1, Math.min(100, currentAllocated || 30));
-      }
-      const targetTotal = state.currentExam.totalItemsTarget;
-
+      const targetTotal = getTotalItemsTarget();
       const totalInput = document.getElementById("totalExamItemsInput");
-      if (totalInput && document.activeElement !== totalInput) {
+      if (totalInput) {
         totalInput.value = String(targetTotal);
       }
-
       const totalSelect = document.getElementById("totalExamItemsSelect");
       if (totalSelect) {
-        if (!totalSelect.options.length) {
-          totalSelect.innerHTML = Array.from({ length: 100 }, (_, i) => {
-            const num = i + 1;
-            return `<option value="${num}">${num} ${num === 1 ? "item" : "items"}</option>`;
-          }).join("");
-        }
-        totalSelect.value = String(targetTotal);
+        totalSelect.innerHTML = Array.from({ length: 100 }, (_, i) => {
+          const val = i + 1;
+          return `<option value="${val}" ${val === targetTotal ? "selected" : ""}>${val} ${val === 1 ? "item" : "items"}</option>`;
+        }).join("");
       }
 
       const partsContainer = document.getElementById("examPartsContainer");
+      const parts = state.currentExam.parts || [];
 
       partsContainer.innerHTML = parts.map((part, idx) => {
         const isTf = part.type === "tf";
@@ -4185,22 +4052,20 @@
         ).join("");
 
         const otherSum = parts.reduce(
-          (sum, p, i) => (i === idx ? sum : sum + (Math.max(1, Number(p.itemCount) || 1))),
+          (sum, p, i) => i === idx ? sum : sum + (Math.max(1, Number(p.itemCount) || 1)),
           0
         );
-        const maxSelectable = Math.max(1, targetTotal - otherSum);
-        const currentVal = Math.max(1, Math.min(maxSelectable, Number(part.itemCount) || 1));
-        part.itemCount = currentVal;
-
-        const itemDropdownOptions = Array.from({ length: maxSelectable }, (_, k) => {
-          const num = k + 1;
-          return `<option value="${num}" ${currentVal === num ? "selected" : ""}>${num} ${num === 1 ? "item" : "items"}</option>`;
+        const maxSelectableForPart = Math.max(1, targetTotal - otherSum);
+        const currentPartCount = Math.max(1, Math.min(maxSelectableForPart, Number(part.itemCount) || 1));
+        const itemCountOptions = Array.from({ length: maxSelectableForPart }, (_, i) => {
+          const num = i + 1;
+          return `<option value="${num}" ${currentPartCount === num ? "selected" : ""}>${num} ${num === 1 ? "item" : "items"}</option>`;
         }).join("");
 
         return `
           <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end">
             <div class="sm:col-span-4">
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Part Title</label>
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Exam Section / Part Title</label>
               <input type="text" value="${escapeAttr(part.title || "")}" oninput="updateExamPartField(${idx}, 'title', this.value)"
                 class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-semibold" />
             </div>
@@ -4219,9 +4084,9 @@
               }
             </div>
             <div class="sm:col-span-2">
-              <label class="block text-[11px] font-bold text-slate-600 mb-1">Items</label>
-              <select onchange="updateExamPartField(${idx}, 'itemCount', this.value)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-extrabold text-blue-950 cursor-pointer">
-                ${itemDropdownOptions}
+              <label class="block text-[11px] font-bold text-slate-600 mb-1">Items (Max ${maxSelectableForPart})</label>
+              <select onchange="updateExamPartField(${idx}, 'itemCount', this.value)" class="w-full px-2.5 py-1.5 text-xs border border-slate-300 rounded-lg bg-white font-bold cursor-pointer">
+                ${itemCountOptions}
               </select>
             </div>
             <div class="sm:col-span-1 flex justify-end">
@@ -4239,56 +4104,64 @@
       if (allocBadge) {
         allocBadge.textContent = `${items.length} / ${targetTotal}`;
         allocBadge.className = items.length === targetTotal
-          ? "shrink-0 px-2.5 py-2 rounded-xl bg-emerald-100 text-xs font-extrabold text-emerald-800"
-          : "shrink-0 px-2.5 py-2 rounded-xl bg-amber-100 text-xs font-extrabold text-amber-900";
+          ? "shrink-0 px-2.5 py-2 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold"
+          : "shrink-0 px-2.5 py-2 rounded-xl bg-amber-100 text-amber-900 text-xs font-extrabold";
       }
 
-      const answeredCount = items.reduce((sum, it) => sum + (state.currentExam.answerKey[String(it.number)] ? 1 : 0), 0);
-      const counterEl = document.getElementById("keyProgressCounter");
-      if (counterEl) counterEl.textContent = `${answeredCount} / ${items.length}`;
+      let answeredCount = 0;
+      items.forEach(it => {
+        if (state.currentExam.answerKey[String(it.number)]) answeredCount++;
+      });
+      const progressCounter = document.getElementById("keyProgressCounter");
+      if (progressCounter) {
+        progressCounter.textContent = `${answeredCount} / ${items.length}`;
+      }
 
-      const examHeaderPrefix = (state.currentExam.title || "EXAM").toUpperCase();
       const keyGrid = document.getElementById("answerKeyGrid");
+      if (!items.length) {
+        keyGrid.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">Add at least one exam part above to configure the answer key.</div>`;
+        return;
+      }
 
-      let lastPartTitle = "";
-      let htmlRows = "";
-
-      items.forEach(item => {
-        const partLabel = `${examHeaderPrefix} · ${(item.partTitle || "SECTION").toUpperCase()}`;
-        if (partLabel !== lastPartTitle) {
-          htmlRows += `
-            <div class="px-4 py-2 bg-slate-100 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
-              ${escapeHtml(partLabel)}
-            </div>
-          `;
-          lastPartTitle = partLabel;
-        }
-
+      const examPrefix = (state.currentExam.title || "").trim();
+      let lastGroupSig = "";
+      keyGrid.innerHTML = items.map(item => {
         const currentAns = state.currentExam.answerKey[String(item.number)] || "";
-        const bubblesHtml = item.options.map(opt => {
+        const typeLabel = item.partType === "tf" ? "TRUE OR FALSE" : item.partTitle.toUpperCase();
+        const groupHeaderText = examPrefix
+          ? `${examPrefix.toUpperCase()} · ${typeLabel}`
+          : typeLabel;
+        const showHeader = groupHeaderText !== lastGroupSig;
+        lastGroupSig = groupHeaderText;
+
+        const buttons = item.options.map(opt => {
           const active = currentAns === opt;
-          const cls = active
-            ? "bg-emerald-600 text-white border-emerald-600 shadow-sm"
-            : "bg-white text-slate-700 border-slate-300 hover:border-blue-800 hover:text-blue-950";
           return `
-            <button type="button" onclick="setKeyAnswer(${item.number}, '${opt}'); renderBuilder();"
-              class="w-9 h-9 sm:w-10 sm:h-10 rounded-full text-xs sm:text-sm font-extrabold border-2 flex items-center justify-center transition ${cls}">
+            <button type="button" onclick="setKeyAnswer(${item.number}, '${opt}')"
+              class="w-9 h-9 rounded-full text-xs font-extrabold border-2 transition flex items-center justify-center ${
+                active
+                  ? "bg-emerald-500 text-white border-emerald-500 shadow-sm scale-105"
+                  : "bg-white text-slate-800 border-slate-300 hover:border-blue-600 hover:bg-slate-50"
+              }">
               ${opt}
             </button>
           `;
         }).join("");
 
-        htmlRows += `
-          <div class="px-4 py-3 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition">
-            <span class="w-8 text-sm font-extrabold text-slate-800 shrink-0">${item.number}</span>
-            <div class="flex-1 flex items-center justify-around gap-1.5 max-w-md">
-              ${bubblesHtml}
+        return `
+          ${showHeader ? `
+            <div class="px-4 py-2 bg-slate-100 text-[11px] font-extrabold uppercase tracking-wider text-slate-600">
+              ${escapeHtml(groupHeaderText)}
+            </div>
+          ` : ""}
+          <div class="px-4 py-2.5 flex items-center justify-between gap-3 hover:bg-slate-50/80 transition">
+            <span class="text-sm font-black text-slate-800 w-8">${item.number}</span>
+            <div class="flex flex-wrap items-center justify-end gap-2.5 flex-1">
+              ${buttons}
             </div>
           </div>
         `;
-      });
-
-      keyGrid.innerHTML = htmlRows || `<div class="p-6 text-center text-xs text-slate-400">Add exam parts above to configure the answer key.</div>`;
+      }).join("");
     }
 
     function getInitials(name) {
@@ -4343,7 +4216,7 @@
       const sortMode = document.getElementById("resultsSortSelect")?.value || "rank_asc";
       const searchQ = (document.getElementById("resultsSearchInput")?.value || "").trim().toLowerCase();
 
-      const filtered = byScoreDesc.filter(r => {
+      let filtered = byScoreDesc.filter(r => {
         if (!searchQ) return true;
         return String(r.studentName || "").toLowerCase().includes(searchQ) ||
           String(r.roll || "").toLowerCase().includes(searchQ);
@@ -4407,7 +4280,7 @@
             ${isExpanded ? `
               <div class="mt-3 pt-3 border-t border-slate-100 space-y-3">
                 <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] font-bold text-slate-500">
-                  <span>Saved Graded OMR Sheet &amp; Item Breakdown (Marked vs. Key)</span>
+                  <span>Graded OMR Sheet &amp; Item Breakdown (Marked vs. Key)</span>
                   <div class="flex items-center gap-2">
                     <span>${r.score} / ${r.totalItems} (${r.percentage}%)</span>
                     ${r.annotatedImage ? `
@@ -4417,11 +4290,13 @@
                     ` : ""}
                   </div>
                 </div>
+
                 ${r.annotatedImage ? `
-                  <div class="rounded-xl border border-slate-200 bg-slate-50 p-2 flex justify-center">
-                    <img src="${r.annotatedImage}" alt="Graded OMR Sheet for ${escapeAttr(r.studentName)}" class="max-h-96 w-auto rounded-lg shadow-sm border border-slate-200" />
+                  <div class="rounded-xl border border-slate-200 bg-slate-100 p-2 flex justify-center">
+                    <img src="${escapeAttr(r.annotatedImage)}" alt="Graded OMR Sheet for ${escapeAttr(r.studentName)}" class="max-h-[420px] w-auto rounded-lg shadow-sm border border-slate-300" />
                   </div>
                 ` : ""}
+
                 <div class="grid grid-cols-3 sm:grid-cols-5 gap-1.5">
                   ${itemCellsHtml}
                 </div>
@@ -4529,7 +4404,7 @@
           }
         }
       } catch (e) {
-        // Stay on auth screen cleanly
+        // Stay on auth screen
       }
     })();
   </script>
