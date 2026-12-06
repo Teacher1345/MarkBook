@@ -911,6 +911,152 @@
         </div>
       </section>
 
+      <!-- TAB 5: EVALBEE-STYLE OMR SCANNER (ANDROID & DESKTOP CAMERA + PHOTO CAPTURE) -->
+      <section id="tab-scan" class="tab-panel hidden space-y-4">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <!-- LEFT / TOP: EVALBEE-STYLE DARK CAMERA VIEWFINDER -->
+          <div class="lg:col-span-7 bg-neutral-950 text-white rounded-2xl shadow-lg overflow-hidden border border-neutral-800 flex flex-col">
+            <!-- Top Scanner Header -->
+            <div class="px-4 py-3 bg-neutral-900/95 border-b border-neutral-800 flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <div id="scannerHeaderExamTitle" class="text-sm font-black text-white truncate">Untitled Exam</div>
+                <div id="scannerHeaderSectionName" class="text-[11px] font-extrabold text-amber-300 tracking-wide">NO SECTION</div>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span id="autoScanStatusPill" class="px-2.5 py-1 rounded-full bg-neutral-800 text-emerald-300 text-[10px] font-extrabold">Ready</span>
+                <span id="scanAlignmentBadge" class="px-2.5 py-1 rounded-full bg-blue-950 text-amber-300 text-[10px] font-extrabold">Awaiting Sheet</span>
+              </div>
+            </div>
+
+            <!-- Viewfinder Canvas / Live Video Stage -->
+            <div class="relative w-full aspect-[3/4] sm:aspect-[4/3] bg-black flex items-center justify-center overflow-hidden">
+              <!-- Top Orientation Pill -->
+              <div class="absolute top-3 left-1/2 -translate-x-1/2 z-20 px-4 py-1 rounded-full bg-neutral-900/85 border border-neutral-700 text-white text-xs font-extrabold tracking-wide shadow">
+                Top
+              </div>
+
+              <!-- 4-Corner Fiducial Alignment Target Boxes -->
+              <div id="cornerTargetTL" class="absolute top-5 left-5 z-20 w-14 h-14 border-2 border-white/90 bg-white/5 pointer-events-none transition-colors"></div>
+              <div id="cornerTargetTR" class="absolute top-5 right-5 z-20 w-14 h-14 border-2 border-white/90 bg-white/5 pointer-events-none transition-colors"></div>
+              <div id="cornerTargetBL" class="absolute bottom-5 left-5 z-20 w-14 h-14 border-2 border-white/90 bg-white/5 pointer-events-none transition-colors"></div>
+              <div id="cornerTargetBR" class="absolute bottom-5 right-5 z-20 w-14 h-14 border-2 border-white/90 bg-white/5 pointer-events-none transition-colors"></div>
+
+              <!-- Live Camera Video (playsinline + muted required for Android/iOS autoplay) -->
+              <video id="scanVideo" autoplay playsinline muted class="hidden w-full h-full object-cover transition-transform duration-150"></video>
+
+              <!-- Captured / Uploaded Sheet Canvas -->
+              <canvas id="scanCanvas" class="w-full h-full object-contain"></canvas>
+
+              <!-- Center Circular Shutter / Lock Ring -->
+              <button type="button" onclick="triggerManualShutterCapture()" title="Tap to Capture & Grade Sheet"
+                class="absolute z-20 w-16 h-16 rounded-full bg-white/95 hover:bg-white border-4 border-blue-500 shadow-2xl flex items-center justify-center active:scale-95 transition">
+                <span class="w-11 h-11 rounded-full border-2 border-blue-900/30"></span>
+              </button>
+            </div>
+
+            <!-- Evalbee-Style Bottom Controls (Auto Toggle + 1x / 1.25x / 1.5x Zoom + Android Camera Fallback) -->
+            <div class="p-3.5 bg-neutral-900 border-t border-neutral-800 space-y-3">
+              <div class="flex flex-wrap items-center justify-center gap-3">
+                <button type="button" id="autoModeToggleBtn" onclick="toggleAutoCaptureMode()"
+                  class="px-5 py-2 rounded-full bg-emerald-600 text-white border border-emerald-400 text-xs font-extrabold tracking-wide transition">
+                  Auto
+                </button>
+
+                <div class="inline-flex items-center bg-neutral-800 rounded-full p-1 border border-neutral-700">
+                  <button type="button" data-zoom="1" onclick="setScannerZoom(1)" class="zoom-pill-btn px-4 py-1.5 rounded-full bg-white text-neutral-950 text-xs font-extrabold transition">1×</button>
+                  <button type="button" data-zoom="1.25" onclick="setScannerZoom(1.25)" class="zoom-pill-btn px-4 py-1.5 rounded-full text-neutral-200 hover:text-white text-xs font-extrabold transition">1.25×</button>
+                  <button type="button" data-zoom="1.5" onclick="setScannerZoom(1.5)" class="zoom-pill-btn px-4 py-1.5 rounded-full text-neutral-200 hover:text-white text-xs font-extrabold transition">1.5×</button>
+                </div>
+              </div>
+
+              <div class="flex flex-wrap items-center justify-center gap-2 text-xs">
+                <button type="button" id="toggleAutoScanBtn" onclick="toggleAutoScanCamera()"
+                  class="px-3.5 py-2 rounded-xl bg-blue-700 hover:bg-blue-600 text-white font-extrabold shadow">
+                  Start Live Camera
+                </button>
+                <button type="button" id="stopCameraBtn" onclick="stopCameraFeed()"
+                  class="hidden px-3.5 py-2 rounded-xl bg-rose-700 hover:bg-rose-600 text-white font-extrabold">
+                  Stop Camera
+                </button>
+                <label class="px-3.5 py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 font-extrabold cursor-pointer shadow">
+                  Take Photo / Upload
+                  <input type="file" accept="image/*" capture="environment" onchange="handleScanPhotoUpload(event)" class="hidden" />
+                </label>
+                <button type="button" onclick="autoFillSimulatedAnswers()"
+                  class="px-3 py-2 rounded-xl bg-neutral-800 hover:bg-neutral-700 text-neutral-200 font-bold">
+                  Simulate Scan
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- RIGHT / BOTTOM: DETECTED LEARNER, SCORE SUMMARY & BUBBLE VERIFICATION -->
+          <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 flex flex-col">
+            <div class="flex items-center justify-between">
+              <h3 id="scannerRollHeaderLabel" class="text-sm font-extrabold text-slate-900">Detected Learner &amp; Roll</h3>
+              <span id="previewPctBadge" class="px-2.5 py-1 rounded-lg bg-blue-950 text-amber-300 text-xs font-black">0%</span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+              <div>
+                <label id="scanRollInputLabel" class="block font-bold text-slate-700 mb-1">Detected Roll No.</label>
+                <input id="scanRollInput" type="text" inputmode="numeric" oninput="onScanRollManualInput(this.value)" placeholder=""
+                  class="w-full px-3 py-2 rounded-xl border border-slate-300 font-mono font-extrabold text-blue-950 outline-none focus:ring-2 focus:ring-blue-600" />
+              </div>
+              <div>
+                <label class="block font-bold text-slate-700 mb-1">Match Roster Learner</label>
+                <select id="scanStudentSelect" onchange="onScanStudentSelectChange(this.value)"
+                  class="w-full px-3 py-2 rounded-xl border border-slate-300 bg-slate-50 font-semibold text-slate-800 outline-none">
+                  <option value="">-- Select Learner --</option>
+                </select>
+              </div>
+            </div>
+
+            <!-- Live Score Legend -->
+            <div class="grid grid-cols-4 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-center text-xs">
+              <div>
+                <div id="legendCorrectCount" class="text-base font-black text-emerald-700">0</div>
+                <div class="text-[10px] font-bold text-slate-500">Correct</div>
+              </div>
+              <div>
+                <div id="legendIncorrectCount" class="text-base font-black text-rose-600">0</div>
+                <div class="text-[10px] font-bold text-slate-500">Wrong</div>
+              </div>
+              <div>
+                <div id="legendUnansweredCount" class="text-base font-black text-amber-600">0</div>
+                <div class="text-[10px] font-bold text-slate-500">Blank</div>
+              </div>
+              <div>
+                <div id="legendTotalScore" class="text-base font-black text-blue-950">0 / 0</div>
+                <div class="text-[10px] font-bold text-slate-500">Score</div>
+              </div>
+            </div>
+
+            <!-- Interactive Bubble Verification List -->
+            <div class="flex-1 border border-slate-200 rounded-xl overflow-hidden flex flex-col">
+              <div class="px-3 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between text-[11px] font-extrabold text-slate-700">
+                <span>Tap any bubble to adjust detected mark</span>
+                <button type="button" onclick="clearCurrentScanPreview()" class="text-rose-600 hover:underline">Clear</button>
+              </div>
+              <div id="scannedSheetVisualPreview" class="divide-y divide-slate-100 max-h-[300px] overflow-y-auto"></div>
+            </div>
+
+            <div id="scanFeedbackMsg" class="text-xs font-bold text-emerald-700"></div>
+
+            <div class="flex flex-wrap items-center gap-2 pt-1">
+              <button type="button" onclick="saveManualOrScannedResult()"
+                class="flex-1 py-2.5 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow">
+                Save Graded Score &amp; Sync
+              </button>
+              <button type="button" onclick="downloadCurrentAnnotatedScanImage()"
+                class="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold">
+                Save Image
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- TAB 6: REPORTS & SCORES -->
       <section id="tab-scores" class="tab-panel hidden max-w-2xl mx-auto space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2">
@@ -960,8 +1106,16 @@
       <!-- TAB 7: ITEM ANALYSIS -->
       <section id="tab-analysis" class="tab-panel hidden space-y-4">
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 sm:p-5 space-y-3">
-          <h2 class="text-lg font-extrabold text-slate-900">Item Analysis</h2>
-          <p class="text-xs text-slate-500">Accuracy and choice distribution per item based on each part's test type and choice count.</p>
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-lg font-extrabold text-slate-900">Item Analysis</h2>
+              <p class="text-xs text-slate-500">Accuracy and choice distribution per item based on each part's test type and choice count.</p>
+            </div>
+            <button type="button" onclick="exportItemAnalysisExcel()"
+              class="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow transition">
+              Export to Excel (.XLS)
+            </button>
+          </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left border-collapse text-xs">
               <thead>
@@ -2812,41 +2966,72 @@
         stopCameraFeed();
         return;
       }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        showToast("Live camera requires HTTPS. Tap 'Take Photo / Upload' to scan directly with your Android camera.");
+        return;
+      }
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 960 } },
-          audio: false
-        });
+        let stream = null;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 960 } },
+            audio: false
+          });
+        } catch (primaryErr) {
+          // Android fallback if specific resolution/facingMode constraints fail
+          stream = await navigator.mediaDevices.getUserMedia({
+            video: true,
+            audio: false
+          });
+        }
         state.cameraStream = stream;
         state.autoScanActive = true;
         const video = document.getElementById("scanVideo");
         const canvas = document.getElementById("scanCanvas");
         if (video) {
           video.srcObject = stream;
+          video.setAttribute("playsinline", "true");
+          video.muted = true;
+          await video.play().catch(() => {});
           video.classList.remove("hidden");
         }
         if (canvas) canvas.classList.add("hidden");
-        document.getElementById("toggleAutoScanBtn").textContent = "Scanning Live...";
+        const startBtn = document.getElementById("toggleAutoScanBtn");
+        if (startBtn) startBtn.textContent = "Scanning Live...";
         document.getElementById("stopCameraBtn")?.classList.remove("hidden");
-        document.getElementById("autoScanStatusPill").textContent = "Camera Live";
+        const pill = document.getElementById("autoScanStatusPill");
+        if (pill) pill.textContent = "Camera Live";
 
         state.autoScanTimer = setInterval(() => {
           if (state.autoCaptureEnabled && state.cameraStream) {
             captureAndGradeFrame(false);
           }
-        }, 900);
+        }, 950);
       } catch (err) {
-        showToast("Camera permission unavailable. Use 'Upload Photo' or 'Simulate Scan' to test grading.");
+        showToast("Camera access denied or unavailable. Use 'Take Photo / Upload' to capture with your Android camera.");
+      }
+    }
+
+    function triggerManualShutterCapture() {
+      if (state.cameraStream) {
+        captureAndGradeFrame(true);
+      } else {
+        toggleAutoScanCamera();
       }
     }
 
     function stopCameraFeed() {
-      state.autoScanActive = false;
-      if (state.autoScanTimer) clearInterval(state.autoScanTimer);
+      if (state.autoScanTimer) {
+        clearInterval(state.autoScanTimer);
+        state.autoScanTimer = null;
+      }
       if (state.cameraStream) {
-        state.cameraStream.getTracks().forEach(t => t.stop());
+        state.cameraStream.getTracks().forEach(track => {
+          try { track.stop(); } catch (e) {}
+        });
         state.cameraStream = null;
       }
+      state.autoScanActive = false;
       const video = document.getElementById("scanVideo");
       const canvas = document.getElementById("scanCanvas");
       if (video) {
@@ -2855,7 +3040,7 @@
       }
       if (canvas) canvas.classList.remove("hidden");
       const startBtn = document.getElementById("toggleAutoScanBtn");
-      if (startBtn) startBtn.textContent = "Start Camera";
+      if (startBtn) startBtn.textContent = "Start Live Camera";
       document.getElementById("stopCameraBtn")?.classList.add("hidden");
       const pill = document.getElementById("autoScanStatusPill");
       if (pill) pill.textContent = "Ready";
@@ -2865,10 +3050,13 @@
       state.autoCaptureEnabled = !state.autoCaptureEnabled;
       const btn = document.getElementById("autoModeToggleBtn");
       if (btn) {
-        btn.textContent = state.autoCaptureEnabled ? "Auto" : "Manual";
-        btn.className = state.autoCaptureEnabled
-          ? "px-5 py-2 rounded-full bg-emerald-600 text-white border border-emerald-400 text-xs font-extrabold tracking-wide transition"
-          : "px-5 py-2 rounded-full bg-neutral-800 text-white border border-neutral-600 text-xs font-extrabold tracking-wide transition";
+        if (state.autoCaptureEnabled) {
+          btn.textContent = "Auto";
+          btn.className = "px-5 py-2 rounded-full bg-emerald-600 text-white border border-emerald-400 text-xs font-extrabold tracking-wide transition";
+        } else {
+          btn.textContent = "Manual";
+          btn.className = "px-5 py-2 rounded-full bg-neutral-800 text-neutral-200 border border-neutral-600 text-xs font-extrabold tracking-wide transition";
+        }
       }
     }
 
@@ -2877,6 +3065,17 @@
       const video = document.getElementById("scanVideo");
       if (video) {
         video.style.transform = `scale(${state.scannerZoom})`;
+      }
+      // Also apply native Android camera hardware zoom if supported by the device lens
+      if (state.cameraStream) {
+        const track = state.cameraStream.getVideoTracks()[0];
+        if (track && typeof track.getCapabilities === "function" && typeof track.applyConstraints === "function") {
+          const caps = track.getCapabilities();
+          if (caps && caps.zoom) {
+            const clampedZoom = Math.min(caps.zoom.max, Math.max(caps.zoom.min, state.scannerZoom));
+            track.applyConstraints({ advanced: [{ zoom: clampedZoom }] }).catch(() => {});
+          }
+        }
       }
       document.querySelectorAll(".zoom-pill-btn").forEach(btn => {
         const isSel = Number(btn.getAttribute("data-zoom")) === state.scannerZoom;
@@ -2890,18 +3089,23 @@
       const file = event.target.files && event.target.files[0];
       if (!file) return;
       stopCameraFeed();
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.getElementById("scanCanvas");
-        if (!canvas) return;
-        canvas.classList.remove("hidden");
-        canvas.width = img.width;
-        canvas.height = img.height;
-        const ctx = canvas.getContext("2d");
-        ctx.drawImage(img, 0, 0);
-        gradeCanvasImage(canvas, true);
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          const canvas = document.getElementById("scanCanvas");
+          if (!canvas) return;
+          canvas.width = 794;
+          canvas.height = 1122;
+          const ctx = canvas.getContext("2d");
+          ctx.fillStyle = "#ffffff";
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+          gradeCanvasImage(canvas, true);
+        };
+        img.src = String(reader.result || "");
       };
-      img.src = URL.createObjectURL(file);
+      reader.readAsDataURL(file);
       event.target.value = "";
     }
 
@@ -2910,95 +3114,193 @@
       handleScanPhotoUpload(event);
     }
 
-    function captureAndGradeFrame(isManual) {
+    function captureAndGradeFrame(isManualTrigger) {
       const video = document.getElementById("scanVideo");
       const canvas = document.getElementById("scanCanvas");
-      if (!video || !canvas || !video.videoWidth) return;
-      canvas.width = video.videoWidth;
-      canvas.height = video.videoHeight;
+      if (!video || !canvas || !video.videoWidth || !video.videoHeight) return;
+
+      canvas.width = 794;
+      canvas.height = 1122;
       const ctx = canvas.getContext("2d");
-      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      gradeCanvasImage(canvas, isManual);
+      const z = state.scannerZoom || 1;
+      const sw = video.videoWidth / z;
+      const sh = video.videoHeight / z;
+      const sx = (video.videoWidth - sw) / 2;
+      const sy = (video.videoHeight - sh) / 2;
+      ctx.drawImage(video, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+
+      gradeCanvasImage(canvas, isManualTrigger);
     }
 
     function gradeCanvasImage(canvas, isManualTrigger) {
       if (!canvas) return;
-      const items = expandExamItems(state.currentExam);
-      if (items.length === 0) return;
-
       const ctx = canvas.getContext("2d");
       const w = canvas.width;
       const h = canvas.height;
+      const imgData = ctx.getImageData(0, 0, w, h).data;
+
+      function sampleDarkness(cx, cy, radius) {
+        let darkCount = 0;
+        let totalCount = 0;
+        const x0 = Math.max(0, Math.floor(cx - radius));
+        const x1 = Math.min(w - 1, Math.ceil(cx + radius));
+        const y0 = Math.max(0, Math.floor(cy - radius));
+        const y1 = Math.min(h - 1, Math.ceil(cy + radius));
+        for (let y = y0; y <= y1; y++) {
+          for (let x = x0; x <= x1; x++) {
+            const idx = (y * w + x) * 4;
+            const lum = 0.299 * imgData[idx] + 0.587 * imgData[idx + 1] + 0.114 * imgData[idx + 2];
+            if (lum < 135) darkCount++;
+            totalCount++;
+          }
+        }
+        return totalCount > 0 ? darkCount / totalCount : 0;
+      }
+
+      // Check 4 corner fiducial zones (inside 0.5in margin ~48px on 794x1122)
+      const tlOk = sampleDarkness(62, 62, 22) > 0.18;
+      const trOk = sampleDarkness(w - 62, 62, 22) > 0.18;
+      const blOk = sampleDarkness(62, h - 62, 22) > 0.18;
+      const brOk = sampleDarkness(w - 62, h - 62, 22) > 0.18;
+
+      const cornerIds = [
+        ["cornerTargetTL", tlOk],
+        ["cornerTargetTR", trOk],
+        ["cornerTargetBL", blOk],
+        ["cornerTargetBR", brOk]
+      ];
+      cornerIds.forEach(([elId, locked]) => {
+        const el = document.getElementById(elId);
+        if (!el) return;
+        el.className = locked
+          ? el.className.replace("border-white/90 bg-white/5", "border-emerald-400 bg-emerald-400/20")
+          : el.className.replace("border-emerald-400 bg-emerald-400/20", "border-white/90 bg-white/5");
+      });
+
+      const lockedCount = [tlOk, trOk, blOk, brOk].filter(Boolean).length;
+      const alignBadge = document.getElementById("scanAlignmentBadge");
+      if (alignBadge) {
+        alignBadge.textContent = lockedCount >= 3 ? "4/4 Corners Locked" : `Corners: ${lockedCount}/4`;
+      }
+
+      if (!isManualTrigger && lockedCount < 3) {
+        return;
+      }
+
+      const ex = state.currentExam;
+      const items = expandExamItems(ex);
+      const rollDigits = getActiveRollDigits();
+      const sizing = computeA4SheetSizing(items, rollDigits);
+      const marginPx = 48;
+
+      // Sample Roll Number grid
+      let detectedRoll = "";
+      const rollStartX = w - marginPx - 12 - rollDigits * 17;
+      for (let c = 0; c < rollDigits; c++) {
+        const cx = rollStartX + c * 17 + 7;
+        let bestDigit = "";
+        let bestDark = 0.28;
+        for (let d = 0; d <= 9; d++) {
+          const cy = marginPx + 84 + d * 15;
+          const dark = sampleDarkness(cx, cy, 5.5);
+          if (dark > bestDark) {
+            bestDark = dark;
+            bestDigit = String(d);
+          }
+        }
+        detectedRoll += bestDigit || "0";
+      }
+
+      // Sample Answer Bubbles across columns
+      const cols = sizing.colsCount;
+      const columns = sizing.columns;
+      const printableW = w - marginPx * 2;
+      const colW = printableW / cols;
+      const gridTop = marginPx + 265;
+      const gridBottom = h - marginPx - 36;
+      const rowH = Math.min(sizing.bubblePx + 8, (gridBottom - gridTop) / Math.max(1, sizing.rowsPerCol));
+      const bubbleR = Math.max(6, sizing.bubblePx / 2);
+      const bubbleStep = sizing.bubblePx + sizing.bubbleGapPx;
+
       const detectedAnswers = {};
+      columns.forEach((colItems, colIdx) => {
+        colItems.forEach((it, rowIdx) => {
+          const x = marginPx + 8 + colIdx * colW;
+          const y = gridTop + rowIdx * rowH;
+          let picked = "";
+          let maxDark = 0.30;
 
-      try {
-        const cols = items.length <= 30 ? 2 : (items.length <= 60 ? 3 : 4);
-        const rowsPerCol = Math.ceil(items.length / cols);
-        const colW = (w * 0.86) / cols;
-        const rowH = (h * 0.56) / Math.max(1, rowsPerCol);
-
-        items.forEach((it, idx) => {
-          const col = Math.floor(idx / rowsPerCol);
-          const row = idx % rowsPerCol;
-          const baseX = w * 0.08 + col * colW + colW * 0.25;
-          const baseY = h * 0.34 + row * rowH;
-
-          let darkestChoice = "";
-          let minLuma = 175;
           it.choices.forEach((ch, cIdx) => {
-            const sx = Math.min(w - 6, Math.max(5, Math.round(baseX + cIdx * (colW * 0.16))));
-            const sy = Math.min(h - 6, Math.max(5, Math.round(baseY)));
-            const patch = ctx.getImageData(sx - 3, sy - 3, 6, 6).data;
-            let sum = 0;
-            for (let p = 0; p < patch.length; p += 4) {
-              sum += (patch[p] + patch[p + 1] + patch[p + 2]) / 3;
-            }
-            const avgLuma = sum / (patch.length / 4);
-            if (avgLuma < minLuma) {
-              minLuma = avgLuma;
-              darkestChoice = ch;
+            const bx = x + sizing.numColWidthPx + bubbleR + cIdx * bubbleStep;
+            const dark = sampleDarkness(bx, y, bubbleR * 0.72);
+            if (dark > maxDark) {
+              maxDark = dark;
+              picked = ch;
             }
           });
-          if (darkestChoice) detectedAnswers[String(it.num)] = darkestChoice;
+          if (picked) {
+            detectedAnswers[String(it.num)] = picked;
+          }
         });
-      } catch (e) {
-        // Fallback if canvas tainted
+      });
+
+      state.liveScanRoll = detectedRoll;
+      state.liveScanAnswers = detectedAnswers;
+
+      const rollInput = document.getElementById("scanRollInput");
+      if (rollInput) rollInput.value = detectedRoll;
+      const stuSel = document.getElementById("scanStudentSelect");
+      if (stuSel) stuSel.value = detectedRoll;
+
+      if (isManualTrigger && state.cameraStream) {
+        stopCameraFeed();
       }
 
-      if (Object.keys(detectedAnswers).length > 0 || isManualTrigger) {
-        state.liveScanAnswers = detectedAnswers;
-        const badge = document.getElementById("scanAlignmentBadge");
-        if (badge) badge.textContent = "Sheet Captured";
-        if (isManualTrigger && state.cameraStream) {
-          stopCameraFeed();
-        }
-        renderScannedSheetVisualPreview();
-      }
+      renderScannedSheetVisualPreview();
+      const fb = document.getElementById("scanFeedbackMsg");
+      if (fb) fb.textContent = `Sheet captured! Detected Roll #${detectedRoll}. Verify bubbles below and click Save.`;
+      showToast(`OMR sheet scanned (Roll #${detectedRoll}).`);
     }
 
     function autoFillSimulatedAnswers() {
-      const items = expandExamItems(state.currentExam);
-      const sim = {};
-      items.forEach((it, idx) => {
-        const keyAns = state.currentExam.answerKey[String(it.num)];
-        if (keyAns && idx % 5 !== 0) {
-          sim[String(it.num)] = keyAns;
+      const ex = state.currentExam;
+      const items = expandExamItems(ex);
+      const digits = getActiveRollDigits();
+      const roster = (ex.section && state.rosters[ex.section]) ? state.rosters[ex.section] : [];
+      const sampleStudent = roster[Math.floor(Math.random() * roster.length)];
+      const roll = sampleStudent ? sampleStudent.roll : String(Math.floor(1 + Math.random() * 40)).padStart(digits, "0");
+
+      const simAnswers = {};
+      items.forEach(it => {
+        const keyAns = ex.answerKey[String(it.num)];
+        if (keyAns && Math.random() < 0.8) {
+          simAnswers[String(it.num)] = keyAns;
         } else {
-          sim[String(it.num)] = it.choices[idx % it.choices.length];
+          simAnswers[String(it.num)] = it.choices[Math.floor(Math.random() * it.choices.length)];
         }
       });
-      state.liveScanAnswers = sim;
-      const ex = state.currentExam;
-      const roster = (ex.section && state.rosters[ex.section]) ? state.rosters[ex.section] : [];
-      if (roster.length > 0 && !state.liveScanRoll) {
-        state.liveScanRoll = roster[0].roll;
-        const sel = document.getElementById("scanStudentSelect");
-        const inp = document.getElementById("scanRollInput");
-        if (sel) sel.value = state.liveScanRoll;
-        if (inp) inp.value = state.liveScanRoll;
-      }
-      document.getElementById("scanAlignmentBadge").textContent = "Simulated Scan";
+
+      state.liveScanRoll = roll;
+      state.liveScanAnswers = simAnswers;
+      const rollInput = document.getElementById("scanRollInput");
+      if (rollInput) rollInput.value = roll;
+      const stuSel = document.getElementById("scanStudentSelect");
+      if (stuSel) stuSel.value = roll;
       renderScannedSheetVisualPreview();
+      showToast(`Simulated scan generated for Roll #${roll}.`);
+    }
+
+    function onScanRollManualInput(val) {
+      const digits = getActiveRollDigits();
+      state.liveScanRoll = sanitizeRollDigits(val, digits);
+      const stuSel = document.getElementById("scanStudentSelect");
+      if (stuSel) stuSel.value = formatRollNumber(state.liveScanRoll, digits);
+    }
+
+    function onScanStudentSelectChange(roll) {
+      state.liveScanRoll = roll;
+      const rollInput = document.getElementById("scanRollInput");
+      if (rollInput) rollInput.value = roll;
     }
 
     function toggleLiveScanBubble(itemNum, choice) {
@@ -3011,31 +3313,31 @@
       renderScannedSheetVisualPreview();
     }
 
-    function onScanStudentSelectChange(roll) {
-      state.liveScanRoll = roll;
-      const inp = document.getElementById("scanRollInput");
-      if (inp) inp.value = roll;
-    }
-
-    function onScanRollManualInput(val) {
-      const digits = getActiveRollDigits();
-      state.liveScanRoll = sanitizeRollDigits(val, digits);
-      const sel = document.getElementById("scanStudentSelect");
-      if (sel) sel.value = state.liveScanRoll;
+    function clearCurrentScanPreview() {
+      state.liveScanAnswers = {};
+      state.liveScanRoll = "";
+      const rollInput = document.getElementById("scanRollInput");
+      if (rollInput) rollInput.value = "";
+      const stuSel = document.getElementById("scanStudentSelect");
+      if (stuSel) stuSel.value = "";
+      const fb = document.getElementById("scanFeedbackMsg");
+      if (fb) fb.textContent = "";
+      renderScannedSheetVisualPreview();
     }
 
     function computeScanStats() {
-      const items = expandExamItems(state.currentExam);
+      const ex = state.currentExam;
+      const items = expandExamItems(ex);
       let correct = 0;
       let incorrect = 0;
       let unanswered = 0;
 
       items.forEach(it => {
-        const ans = state.liveScanAnswers[String(it.num)] || "";
-        const key = state.currentExam.answerKey[String(it.num)] || "";
-        if (!ans) {
+        const picked = state.liveScanAnswers[String(it.num)] || "";
+        const keyAns = ex.answerKey[String(it.num)] || "";
+        if (!picked) {
           unanswered++;
-        } else if (key && ans === key) {
+        } else if (keyAns && picked === keyAns) {
           correct++;
         } else {
           incorrect++;
@@ -3043,86 +3345,63 @@
       });
 
       const total = items.length;
-      const pct = total > 0 ? Math.round((correct / total) * 100) : 0;
-      return { correct, incorrect, unanswered, total, pct };
+      const percentage = total > 0 ? Math.round((correct / total) * 1000) / 10 : 0;
+      return { correct, incorrect, unanswered, total, percentage };
     }
 
     function renderScannedSheetVisualPreview() {
       const container = document.getElementById("scannedSheetVisualPreview");
+      const ex = state.currentExam;
+      const items = expandExamItems(ex);
       const stats = computeScanStats();
 
       const cEl = document.getElementById("legendCorrectCount");
       const iEl = document.getElementById("legendIncorrectCount");
       const uEl = document.getElementById("legendUnansweredCount");
-      const sEl = document.getElementById("legendTotalScore");
+      const tEl = document.getElementById("legendTotalScore");
       const pEl = document.getElementById("previewPctBadge");
-
       if (cEl) cEl.textContent = String(stats.correct);
       if (iEl) iEl.textContent = String(stats.incorrect);
       if (uEl) uEl.textContent = String(stats.unanswered);
-      if (sEl) sEl.textContent = `${stats.correct} / ${stats.total}`;
-      if (pEl) pEl.textContent = `${stats.pct}%`;
+      if (tEl) tEl.textContent = `${stats.correct} / ${stats.total}`;
+      if (pEl) pEl.textContent = `${stats.percentage}%`;
 
       if (!container) return;
-      const items = expandExamItems(state.currentExam);
-      container.innerHTML = items.map(it => {
-        const ans = state.liveScanAnswers[String(it.num)] || "";
-        const key = state.currentExam.answerKey[String(it.num)] || "";
-        let statusTag = `<span class="text-[10px] font-bold text-amber-600">Blank</span>`;
-        if (ans) {
-          statusTag = key && ans === key
-            ? `<span class="text-[10px] font-extrabold text-emerald-700">✓ Correct</span>`
-            : `<span class="text-[10px] font-extrabold text-rose-600">✕ Key: ${escapeHtml(key || "?")}</span>`;
-        }
+      if (items.length === 0) {
+        container.innerHTML = `<div class="p-4 text-center text-xs text-slate-400">No items configured for this exam.</div>`;
+        return;
+      }
 
+      container.innerHTML = items.map(it => {
+        const picked = state.liveScanAnswers[String(it.num)] || "";
+        const keyAns = ex.answerKey[String(it.num)] || "";
         return `
-          <div class="px-3 py-1.5 flex items-center justify-between gap-2 text-xs bg-white">
+          <div class="px-3 py-1.5 flex items-center justify-between gap-2 text-xs">
             <div class="flex items-center gap-2">
-              <span class="w-7 font-mono font-extrabold text-slate-700">${it.num}.</span>
+              <span class="w-7 font-mono font-bold text-slate-700">${it.num}.</span>
               <div class="flex items-center gap-1">
                 ${it.choices.map(ch => {
-                  const isPicked = ans === ch;
-                  const isKey = key === ch;
+                  const isPicked = picked === ch;
+                  const isKey = keyAns === ch;
                   let cls = "bg-white border-slate-300 text-slate-700";
                   if (isPicked && isKey) cls = "bg-emerald-600 border-emerald-600 text-white";
                   else if (isPicked && !isKey) cls = "bg-rose-600 border-rose-600 text-white";
-                  else if (!isPicked && isKey && ans) cls = "bg-emerald-50 border-emerald-500 text-emerald-800";
+                  else if (!isPicked && isKey) cls = "bg-amber-100 border-amber-500 text-amber-900";
                   return `
                     <button type="button" onclick="toggleLiveScanBubble(${it.num}, '${ch}')"
-                      class="w-6 h-6 rounded-full border text-[11px] font-black flex items-center justify-center ${cls}">
+                      class="w-6 h-6 rounded-full border font-extrabold text-[11px] flex items-center justify-center ${cls}">
                       ${ch}
                     </button>
                   `;
                 }).join("")}
               </div>
             </div>
-            ${statusTag}
+            <span class="text-[10px] font-bold ${!picked ? "text-amber-600" : (picked === keyAns ? "text-emerald-700" : "text-rose-600")}">
+              ${!picked ? "Blank" : (picked === keyAns ? "✓ +1" : `✗ (Key: ${keyAns || "?"})`)}
+            </span>
           </div>
         `;
       }).join("");
-    }
-
-    function clearCurrentScanPreview() {
-      state.liveScanAnswers = {};
-      state.liveScanRoll = "";
-      const inp = document.getElementById("scanRollInput");
-      const sel = document.getElementById("scanStudentSelect");
-      if (inp) inp.value = "";
-      if (sel) sel.value = "";
-      document.getElementById("scanAlignmentBadge").textContent = "Awaiting Sheet";
-      renderScannedSheetVisualPreview();
-    }
-
-    function downloadCurrentAnnotatedScanImage() {
-      const canvas = document.getElementById("scanCanvas");
-      if (!canvas || !canvas.width) {
-        showToast("Capture or upload a sheet image first.");
-        return;
-      }
-      const a = document.createElement("a");
-      a.href = canvas.toDataURL("image/png");
-      a.download = `graded_sheet_${state.liveScanRoll || "scan"}.png`;
-      a.click();
     }
 
     function saveManualOrScannedResult() {
@@ -3130,7 +3409,7 @@
       const digits = getActiveRollDigits();
       const rawRoll = sanitizeRollDigits(state.liveScanRoll || document.getElementById("scanRollInput")?.value, digits);
       if (!rawRoll) {
-        showToast("Select a learner or enter their Roll Number before saving.");
+        showToast("Enter or select the learner's Roll Number before saving.");
         return;
       }
       const roll = rawRoll.padStart(digits, "0");
@@ -3144,27 +3423,35 @@
         id: `${ex.id}_${roll}`,
         examId: ex.id,
         section: sec,
-        roll: roll,
-        studentName: studentName,
+        roll,
+        studentName,
         score: stats.correct,
         totalItems: stats.total,
-        percentage: stats.pct,
+        percentage: stats.percentage,
         answers: { ...state.liveScanAnswers },
         timestamp: new Date().toISOString()
       };
 
-      const idx = state.scans.findIndex(s => s.examId === ex.id && s.roll === roll);
-      if (idx >= 0) state.scans[idx] = scanRecord;
-      else state.scans.unshift(scanRecord);
+      const existingIdx = state.scans.findIndex(s => s.examId === ex.id && s.roll === roll);
+      if (existingIdx >= 0) state.scans[existingIdx] = scanRecord;
+      else state.scans.push(scanRecord);
 
       saveLocalWorkspace(true);
-      if (!isOfflineSession() && window.__mbCloud && window.__mbCloud.ready && typeof window.saveScanRecordToCloud === "function") {
+      if (!isOfflineSession() && state.user && window.__mbCloud && window.__mbCloud.ready && typeof window.saveScanRecordToCloud === "function") {
         window.saveScanRecordToCloud(scanRecord, state.user.scope);
       }
+
       renderAll();
-      const fb = document.getElementById("scanFeedbackMsg");
-      if (fb) fb.textContent = `Saved ${studentName} (${roll}): ${stats.correct}/${stats.total} (${stats.pct}%)`;
-      showToast(`Saved score for ${studentName} (${stats.correct}/${stats.total}) and synced.`);
+      showToast(`Saved score for ${studentName} (${stats.correct}/${stats.total} · ${stats.percentage}%) and synced.`);
+    }
+
+    function downloadCurrentAnnotatedScanImage() {
+      const canvas = document.getElementById("scanCanvas");
+      if (!canvas) return;
+      const a = document.createElement("a");
+      a.href = canvas.toDataURL("image/png");
+      a.download = `graded_sheet_${state.liveScanRoll || "scan"}.png`;
+      a.click();
     }
 
     // =========================================================================
@@ -3172,60 +3459,63 @@
     // =========================================================================
     function renderScoresTable() {
       const ex = state.currentExam;
-      const examScans = state.scans.filter(s => s.examId === ex.id);
-      const sortMode = document.getElementById("resultsSortSelect")?.value || "rank_asc";
-      const query = (document.getElementById("resultsSearchInput")?.value || "").trim().toLowerCase();
-
+      const listEl = document.getElementById("rankedResultsList");
       const titleEl = document.getElementById("resultsExamTitle");
       const secTag = document.getElementById("resultsSectionTag");
       const repEl = document.getElementById("resultsReportsCount");
       const avgEl = document.getElementById("resultsAverageScore");
       const hiEl = document.getElementById("resultsHighestScore");
-      const listEl = document.getElementById("rankedResultsList");
+
+      const items = expandExamItems(ex);
+      let examScans = state.scans.filter(s => s.examId === ex.id);
 
       if (titleEl) titleEl.textContent = ex.title || "Test Results";
       if (secTag) secTag.textContent = ex.section || "All Sections";
       if (repEl) repEl.textContent = String(examScans.length);
 
-      const totalItems = expandExamItems(ex).length;
       if (examScans.length > 0) {
         const sum = examScans.reduce((acc, s) => acc + Number(s.score || 0), 0);
-        const max = Math.max(...examScans.map(s => Number(s.score || 0)));
+        const maxScore = examScans.reduce((m, s) => Math.max(m, Number(s.score || 0)), 0);
         if (avgEl) avgEl.textContent = (sum / examScans.length).toFixed(2);
-        if (hiEl) hiEl.textContent = `${max} / ${totalItems}`;
+        if (hiEl) hiEl.textContent = `${maxScore} / ${items.length}`;
       } else {
         if (avgEl) avgEl.textContent = "0.00";
-        if (hiEl) hiEl.textContent = `0 / ${totalItems}`;
+        if (hiEl) hiEl.textContent = `0 / ${items.length}`;
       }
 
       if (!listEl) return;
-      let filtered = examScans.filter(s =>
-        !query ||
-        String(s.studentName || "").toLowerCase().includes(query) ||
-        String(s.roll || "").toLowerCase().includes(query)
-      );
 
-      if (sortMode === "rank_desc") {
-        filtered.sort((a, b) => Number(a.score || 0) - Number(b.score || 0));
-      } else if (sortMode === "roll_asc") {
-        filtered.sort((a, b) => String(a.roll || "").localeCompare(String(b.roll || "")));
-      } else if (sortMode === "name_asc") {
-        filtered.sort((a, b) => String(a.studentName || "").localeCompare(String(b.studentName || "")));
-      } else {
-        filtered.sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+      const sortMode = document.getElementById("resultsSortSelect")?.value || "rank_asc";
+      const query = (document.getElementById("resultsSearchInput")?.value || "").trim().toLowerCase();
+
+      if (query) {
+        examScans = examScans.filter(s =>
+          String(s.studentName || "").toLowerCase().includes(query) ||
+          String(s.roll || "").toLowerCase().includes(query)
+        );
       }
 
-      if (filtered.length === 0) {
-        listEl.innerHTML = `<div class="p-8 text-center text-xs text-slate-400">No graded sheets recorded for this exam yet.</div>`;
+      if (sortMode === "rank_desc") {
+        examScans.sort((a, b) => Number(a.score || 0) - Number(b.score || 0));
+      } else if (sortMode === "roll_asc") {
+        examScans.sort((a, b) => String(a.roll || "").localeCompare(String(b.roll || "")));
+      } else if (sortMode === "name_asc") {
+        examScans.sort((a, b) => String(a.studentName || "").localeCompare(String(b.studentName || "")));
+      } else {
+        examScans.sort((a, b) => Number(b.score || 0) - Number(a.score || 0));
+      }
+
+      if (examScans.length === 0) {
+        listEl.innerHTML = `<div class="p-6 text-center text-xs text-slate-400">No graded sheets recorded for this exam yet.</div>`;
         return;
       }
 
-      listEl.innerHTML = filtered.map((sc, idx) => `
-        <div class="p-3.5 flex items-center justify-between gap-3 text-xs hover:bg-slate-50">
+      listEl.innerHTML = examScans.map((sc, idx) => `
+        <div class="p-3.5 flex items-center justify-between gap-3 hover:bg-slate-50">
           <div class="flex items-center gap-3 min-w-0">
-            <span class="w-7 h-7 rounded-full bg-blue-950 text-amber-300 font-black flex items-center justify-center shrink-0">${idx + 1}</span>
+            <span class="w-7 h-7 rounded-full bg-blue-950 text-amber-300 font-black text-xs flex items-center justify-center shrink-0">${idx + 1}</span>
             <div class="min-w-0">
-              <div class="font-extrabold text-slate-900 truncate">${escapeHtml(sc.studentName)}</div>
+              <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(sc.studentName)}</div>
               <div class="text-[11px] font-mono text-slate-500">Roll #${escapeHtml(sc.roll)} · ${escapeHtml(sc.section)}</div>
             </div>
           </div>
@@ -3261,6 +3551,105 @@
       URL.revokeObjectURL(url);
     }
 
+    function exportItemAnalysisExcel() {
+      const ex = state.currentExam;
+      const items = expandExamItems(ex);
+      const examScans = state.scans.filter(s => s.examId === ex.id);
+      const usedChoices = Array.from(new Set(items.flatMap(it => it.choices)));
+
+      const rowsHtml = items.map(it => {
+        const keyAns = ex.answerKey[String(it.num)] || "-";
+        let correctCnt = 0;
+        let wrongCnt = 0;
+        let blankCnt = 0;
+        const dist = {};
+        usedChoices.forEach(c => { dist[c] = 0; });
+
+        examScans.forEach(sc => {
+          const raw = sc.answers ? sc.answers[String(it.num)] : "";
+          const picked = raw ? String(raw).trim() : "";
+          if (!picked) {
+            blankCnt++;
+            wrongCnt++;
+          } else {
+            if (dist[picked] !== undefined) dist[picked]++;
+            if (picked === keyAns) correctCnt++;
+            else wrongCnt++;
+          }
+        });
+
+        const pct = examScans.length > 0 ? ((correctCnt / examScans.length) * 100).toFixed(2) : "0.00";
+        let remark = "No Data";
+        if (examScans.length > 0) {
+          const numPct = Number(pct);
+          if (numPct >= 75) remark = "Mastered";
+          else if (numPct >= 50) remark = "Nearing Mastery";
+          else remark = "Needs Remediation";
+        }
+
+        const choiceCells = usedChoices.map(c =>
+          `<td style="text-align:center;">${it.choices.includes(c) ? dist[c] : "-"}</td>`
+        ).join("");
+
+        return `
+          <tr>
+            <td style="text-align:center;font-weight:bold;">${it.num}</td>
+            <td>${escapeHtml(it.partTitle)}</td>
+            <td style="text-align:center;font-weight:bold;">${escapeHtml(keyAns)}</td>
+            <td style="text-align:center;">${correctCnt}</td>
+            <td style="text-align:center;">${wrongCnt}</td>
+            <td style="text-align:center;">${blankCnt}</td>
+            <td style="text-align:center;font-weight:bold;">${pct}%</td>
+            <td>${remark}</td>
+            ${choiceCells}
+          </tr>
+        `;
+      }).join("");
+
+      const excelHtml = `
+        <html xmlns:o="urn:schemas-microsoft-com:office:office"
+              xmlns:x="urn:schemas-microsoft-com:office:excel"
+              xmlns:v="urn:schemas-microsoft-com:vml">
+        <head><meta charset="UTF-8"></head>
+        <body>
+          <table border="1" style="border-collapse:collapse;font-family:Arial,sans-serif;font-size:11pt;">
+            <tr>
+              <th colspan="${8 + usedChoices.length}" style="background:#172554;color:#facc15;font-size:13pt;padding:8px;">
+                MARKBOOK ITEM ANALYSIS — ${escapeHtml(ex.title || "Untitled Exam")} (${escapeHtml(ex.section || "All Sections")})
+              </th>
+            </tr>
+            <tr>
+              <td colspan="${8 + usedChoices.length}" style="background:#eff6ff;font-weight:bold;">
+                Total Learners Graded: ${examScans.length} | Total Items: ${items.length} | Exported: ${new Date().toLocaleString()}
+              </td>
+            </tr>
+            <tr style="background:#1e3a8a;color:#ffffff;font-weight:bold;">
+              <th>Item #</th>
+              <th>Exam Part / Section</th>
+              <th>Answer Key</th>
+              <th>Correct</th>
+              <th>Wrong</th>
+              <th>Blank</th>
+              <th>% Correct</th>
+              <th>Mastery Remark</th>
+              ${usedChoices.map(c => `<th>Choice ${c}</th>`).join("")}
+            </tr>
+            ${rowsHtml}
+          </table>
+        </body>
+        </html>
+      `;
+
+      const blob = new Blob([excelHtml], { type: "application/vnd.ms-excel;charset=utf-8;" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${(ex.title || "markbook_exam").replace(/[^a-z0-9_-]/gi, "_")}_Item_Analysis.xls`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast("Item Analysis exported to Excel (.xls).");
+    }
+
     function renderItemAnalysis() {
       const tbody = document.getElementById("itemAnalysisBody");
       if (!tbody) return;
@@ -3269,46 +3658,51 @@
       const examScans = state.scans.filter(s => s.examId === ex.id);
 
       if (items.length === 0) {
-        tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">No items configured.</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-400">No exam items configured.</td></tr>`;
         return;
       }
 
       tbody.innerHTML = items.map(it => {
         const keyAns = ex.answerKey[String(it.num)] || "-";
-        let correct = 0;
+        let correctCnt = 0;
         const dist = {};
-        it.choices.forEach(c => dist[c] = 0);
+        it.choices.forEach(c => { dist[c] = 0; });
 
         examScans.forEach(sc => {
           const picked = sc.answers ? sc.answers[String(it.num)] : "";
           if (picked && dist[picked] !== undefined) dist[picked]++;
-          if (picked && picked === keyAns) correct++;
+          if (picked && picked === keyAns) correctCnt++;
         });
 
-        const pct = examScans.length > 0 ? Math.round((correct / examScans.length) * 100) : 0;
-        const distStr = it.choices.map(c => `${c}:${dist[c]}`).join("  ");
+        const pct = examScans.length > 0 ? Math.round((correctCnt / examScans.length) * 100) : 0;
+        const distBadges = it.choices.map(c => {
+          const isKey = c === keyAns;
+          return `<span class="inline-block px-2 py-0.5 rounded text-[11px] font-bold mr-1 ${isKey ? "bg-emerald-100 text-emerald-800" : "bg-slate-100 text-slate-700"}">${c}: ${dist[c]}</span>`;
+        }).join("");
 
         return `
           <tr class="hover:bg-slate-50">
-            <td class="py-2 px-3 font-mono font-extrabold text-slate-900">${it.num}</td>
-            <td class="py-2 px-3 text-slate-600">${escapeHtml(it.partTitle)}</td>
-            <td class="py-2 px-3 font-black text-blue-900">${escapeHtml(keyAns)}</td>
-            <td class="py-2 px-3 font-extrabold ${pct >= 75 ? "text-emerald-700" : (pct >= 50 ? "text-amber-700" : "text-rose-600")}">${pct}%</td>
-            <td class="py-2 px-3 font-mono text-[11px] text-slate-600">${distStr}</td>
+            <td class="py-2 px-3 font-mono font-extrabold text-slate-800">${it.num}</td>
+            <td class="py-2 px-3 text-slate-600 font-semibold">${escapeHtml(it.partTitle)}</td>
+            <td class="py-2 px-3 font-black text-blue-950">${escapeHtml(keyAns)}</td>
+            <td class="py-2 px-3 font-extrabold ${pct >= 75 ? "text-emerald-700" : (pct >= 50 ? "text-amber-600" : "text-rose-600")}">${pct}% (${correctCnt}/${examScans.length})</td>
+            <td class="py-2 px-3">${distBadges}</td>
           </tr>
         `;
       }).join("");
     }
 
     // =========================================================================
-    // BOOTSTRAP ON LOAD
+    // INITIALIZATION
     // =========================================================================
     window.addEventListener("resize", () => {
       detectDeviceView();
-      fitOmrPreviewScale();
+      if (state.activeTab === "omr") {
+        fitOmrPreviewScale();
+      }
     });
 
-    document.addEventListener("DOMContentLoaded", () => {
+    window.addEventListener("DOMContentLoaded", () => {
       detectDeviceView();
       renderSavedAccounts();
       updateSyncStatusBadge();
@@ -3319,11 +3713,10 @@
           const parsedSession = JSON.parse(savedSessionRaw);
           if (parsedSession && parsedSession.scope) {
             activateSession(parsedSession);
-            return;
           }
         }
       } catch (e) {
-        // Stay on auth screen
+        // Stay on login screen if session cannot be restored
       }
     });
   </script>
