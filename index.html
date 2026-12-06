@@ -284,6 +284,13 @@
     }
 
     /* Full-Page A4 OMR Sheet (210mm x 297mm) with 0.5in (12.7mm) margins on all sides */
+    .omr-scale-frame {
+      position: relative;
+      margin: 0 auto;
+      flex-shrink: 0;
+      transition: width 0.15s ease, height 0.15s ease;
+    }
+
     .a4-sheet {
       width: 210mm;
       height: 297mm;
@@ -291,14 +298,16 @@
       color: #000000;
       box-sizing: border-box;
       padding: 0.5in;
-      position: relative;
+      position: absolute;
+      left: 0;
+      top: 0;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       box-shadow: 0 10px 30px rgba(15, 23, 42, 0.16);
       border: 1px solid #cbd5e1;
       transform: scale(var(--omr-scale));
-      transform-origin: top center;
+      transform-origin: top left;
       overflow: hidden;
     }
 
@@ -877,6 +886,9 @@
             <p class="text-xs text-slate-500">Auto-fits all items onto 1 A4 page (210mm × 297mm) with 0.5-inch margins on all sides &amp; dynamic roll digits.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
+            <button type="button" id="toggleOmrZoomBtn" onclick="toggleOmrMobileZoom()" class="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-900 border border-blue-200 text-xs font-extrabold">
+              Zoom: Fit Screen
+            </button>
             <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow">
               Print A4 Sheet
             </button>
@@ -892,194 +904,9 @@
           </div>
         </div>
 
-        <div id="omrPreviewViewport" class="bg-slate-200/80 rounded-2xl p-3 sm:p-6 flex justify-center overflow-x-auto">
-          <div id="printableSheet" class="a4-sheet"></div>
-        </div>
-      </section>
-
-      <!-- TAB 5: OMR SCANNER (EVALBEE-STYLE VIEWFINDER + VISUAL PREVIEW) -->
-      <section id="tab-scan" class="tab-panel hidden space-y-4">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          <!-- LEFT COLUMN: EVALBEE-STYLE FULL-BLEED CAMERA VIEWFINDER & ANNOTATED PREVIEW -->
-          <div class="lg:col-span-7 bg-neutral-950 text-white rounded-2xl shadow-lg border border-neutral-800 overflow-hidden flex flex-col">
-            <!-- Top Exam & Section Bar (Evalbee Style) -->
-            <div class="px-4 py-3 bg-neutral-900 border-b border-neutral-800 flex items-center justify-between gap-2">
-              <div class="flex items-center gap-3 min-w-0">
-                <button type="button" onclick="switchTab('details')" class="w-8 h-8 rounded-full hover:bg-neutral-800 flex items-center justify-center text-white font-bold shrink-0" title="Back to Exam Details">
-                  ←
-                </button>
-                <div class="min-w-0">
-                  <div id="scannerHeaderExamTitle" class="text-sm sm:text-base font-extrabold text-white truncate">Untitled Exam</div>
-                  <div id="scannerHeaderSectionName" class="text-[11px] font-bold uppercase tracking-wider text-neutral-300 truncate">NO SECTION</div>
-                </div>
-              </div>
-
-              <div class="flex items-center gap-1.5 shrink-0">
-                <span id="autoScanStatusPill" class="px-2.5 py-1 rounded-full text-[11px] font-extrabold bg-neutral-800 text-amber-300">
-                  Ready
-                </span>
-                <label class="px-2.5 py-1.5 rounded-lg bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold cursor-pointer">
-                  Upload Photo
-                  <input type="file" accept="image/*" onchange="handleScanPhotoUpload(event)" class="hidden" />
-                </label>
-              </div>
-            </div>
-
-            <!-- Dark Top Orientation Strip ("Top" Pill) -->
-            <div class="py-2.5 bg-neutral-900/95 flex items-center justify-center gap-2">
-              <span class="px-4 py-1 rounded-full bg-neutral-800 text-neutral-100 text-xs font-bold tracking-wide shadow-inner">
-                Top
-              </span>
-              <button type="button" id="toggleAutoScanBtn" onclick="toggleAutoScanCamera()" class="px-3 py-1 rounded-full bg-blue-600 hover:bg-blue-500 text-white text-xs font-bold transition">
-                Start Camera
-              </button>
-              <button type="button" id="stopCameraBtn" onclick="stopCameraFeed()" class="hidden px-3 py-1 rounded-full bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition">
-                Stop
-              </button>
-            </div>
-
-            <!-- Camera Viewfinder / Graded Sheet Canvas -->
-            <div class="relative bg-neutral-900 aspect-[3/4] sm:aspect-[210/270] max-h-[540px] w-full flex items-center justify-center overflow-hidden select-none">
-              <video id="scanVideo" autoplay playsinline muted class="w-full h-full object-cover hidden transition-transform duration-200"></video>
-              <canvas id="scanCanvas" class="w-full h-full object-contain"></canvas>
-
-              <!-- Evalbee 4-Corner Target Boxes & Center Progress Ring Overlay -->
-              <div id="evalbeeViewfinderOverlay" class="pointer-events-none absolute inset-0 p-4 sm:p-6 flex flex-col justify-between">
-                <!-- Top-Left & Top-Right Target Boxes -->
-                <div class="flex items-start justify-between">
-                  <div id="cornerTargetTL" class="w-16 h-16 sm:w-20 sm:h-20 border-2 border-white/95 bg-black/15 shadow-[0_0_0_2px_rgba(0,0,0,0.65)] transition-colors duration-150 flex items-center justify-center">
-                    <span class="w-2.5 h-2.5 border border-white/60"></span>
-                  </div>
-                  <div id="cornerTargetTR" class="w-16 h-16 sm:w-20 sm:h-20 border-2 border-white/95 bg-black/15 shadow-[0_0_0_2px_rgba(0,0,0,0.65)] transition-colors duration-150 flex items-center justify-center">
-                    <span class="w-2.5 h-2.5 border border-white/60"></span>
-                  </div>
-                </div>
-
-                <!-- Center Circular Lock Progress Indicator (Evalbee Style) -->
-                <div class="flex flex-col items-center justify-center gap-2">
-                  <div class="relative w-16 h-16 flex items-center justify-center">
-                    <svg class="w-16 h-16 -rotate-90 drop-shadow-md" viewBox="0 0 64 64">
-                      <circle cx="32" cy="32" r="26" fill="rgba(255,255,255,0.92)" stroke="rgba(148,163,184,0.35)" stroke-width="5" />
-                      <circle id="scanLockProgressCircle" cx="32" cy="32" r="26" fill="none" stroke="#3b82f6" stroke-width="5" stroke-linecap="round"
-                        stroke-dasharray="163.36" stroke-dashoffset="163.36" class="transition-all duration-150" />
-                    </svg>
-                    <button type="button" onclick="captureAndGradeFrame(true)" title="Tap to Capture & Grade Now"
-                      class="pointer-events-auto absolute inset-2 rounded-full bg-white hover:bg-blue-50 active:scale-95 transition flex items-center justify-center text-[10px] font-black text-blue-950 shadow">
-                      SCAN
-                    </button>
-                  </div>
-                  <span id="scanGuideText" class="px-3 py-1 rounded-full bg-black/75 text-white text-[11px] font-semibold text-center max-w-xs">
-                    Align the 4 corner squares inside the target boxes
-                  </span>
-                </div>
-
-                <!-- Bottom-Left & Bottom-Right Target Boxes -->
-                <div class="flex items-end justify-between">
-                  <div id="cornerTargetBL" class="w-16 h-16 sm:w-20 sm:h-20 border-2 border-white/95 bg-black/15 shadow-[0_0_0_2px_rgba(0,0,0,0.65)] transition-colors duration-150 flex items-center justify-center">
-                    <span class="w-2.5 h-2.5 border border-white/60"></span>
-                  </div>
-                  <div id="cornerTargetBR" class="w-16 h-16 sm:w-20 sm:h-20 border-2 border-white/95 bg-black/15 shadow-[0_0_0_2px_rgba(0,0,0,0.65)] transition-colors duration-150 flex items-center justify-center">
-                    <span class="w-2.5 h-2.5 border border-white/60"></span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Bottom Control Dock: Auto Toggle + 1x / 1.25x / 1.5x Zoom Pill (Evalbee Style) -->
-            <div class="px-4 py-3 bg-neutral-900 border-t border-neutral-800 flex flex-wrap items-center justify-center gap-3">
-              <button type="button" id="autoModeToggleBtn" onclick="toggleAutoCaptureMode()"
-                class="px-5 py-2 rounded-full bg-neutral-800 text-white border border-neutral-600 text-xs font-extrabold tracking-wide transition">
-                Auto
-              </button>
-
-              <div class="inline-flex items-center bg-neutral-800 rounded-full p-1 border border-neutral-700">
-                <button type="button" data-zoom="1" onclick="setScannerZoom(1)"
-                  class="zoom-pill-btn px-4 py-1.5 rounded-full bg-white text-neutral-950 text-xs font-extrabold transition">
-                  1×
-                </button>
-                <button type="button" data-zoom="1.25" onclick="setScannerZoom(1.25)"
-                  class="zoom-pill-btn px-4 py-1.5 rounded-full text-neutral-200 hover:text-white text-xs font-extrabold transition">
-                  1.25×
-                </button>
-                <button type="button" data-zoom="1.5" onclick="setScannerZoom(1.5)"
-                  class="zoom-pill-btn px-4 py-1.5 rounded-full text-neutral-200 hover:text-white text-xs font-extrabold transition">
-                  1.5×
-                </button>
-              </div>
-            </div>
-
-            <!-- Legend Bar for Scanned Sheet Indicators -->
-            <div class="px-4 py-2.5 bg-neutral-950 border-t border-neutral-800 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
-              <div class="flex flex-wrap items-center gap-3">
-                <span class="inline-flex items-center gap-1 text-emerald-400">
-                  <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
-                  Correct: <span id="legendCorrectCount">0</span>
-                </span>
-                <span class="inline-flex items-center gap-1 text-rose-400">
-                  <span class="w-2.5 h-2.5 rounded-full bg-rose-500"></span>
-                  Incorrect: <span id="legendIncorrectCount">0</span>
-                </span>
-                <span class="inline-flex items-center gap-1 text-amber-300">
-                  <span class="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-                  Unanswered: <span id="legendUnansweredCount">0</span>
-                </span>
-              </div>
-              <span class="text-amber-300 font-black">Score: <span id="legendTotalScore">0 / 0</span></span>
-            </div>
-          </div>
-
-          <!-- RIGHT COLUMN: SCANNED SHEET PREVIEW CARD & LIVE ANSWER VERIFICATION -->
-          <div class="lg:col-span-5 bg-white rounded-2xl shadow-sm border border-slate-200 p-4 space-y-3 flex flex-col justify-between">
-            <div class="space-y-3">
-              <div class="flex items-center justify-between">
-                <h3 class="text-base font-extrabold text-slate-900">Scanned Sheet Preview &amp; Verification</h3>
-                <span id="scanAlignmentBadge" class="text-[11px] font-bold px-2 py-0.5 rounded bg-blue-50 text-blue-900">Awaiting Sheet</span>
-              </div>
-
-              <!-- Detected Learner & Dynamic Roll Match Card -->
-              <div class="p-3 rounded-xl bg-blue-950 text-white space-y-2">
-                <div class="flex items-center justify-between text-xs">
-                  <span id="scannerRollHeaderLabel" class="text-amber-300 font-extrabold uppercase tracking-wider">Detected Learner &amp; 5-Digit Roll</span>
-                  <span id="previewPctBadge" class="px-2 py-0.5 rounded bg-blue-900 text-emerald-300 font-black">0%</span>
-                </div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label class="block text-[11px] font-bold text-blue-200 mb-1">Matched Learner</label>
-                    <select id="scanStudentSelect" onchange="onScanStudentSelectChange(this.value)" class="w-full px-2.5 py-1.5 text-xs border border-blue-700 rounded-lg bg-white text-slate-900 font-bold outline-none"></select>
-                  </div>
-                  <div>
-                    <label id="scanRollInputLabel" class="block text-[11px] font-bold text-blue-200 mb-1">Detected Roll No. (5 digits)</label>
-                    <input id="scanRollInput" type="text" inputmode="numeric" maxlength="5" oninput="onScanRollManualInput(this.value)" placeholder="" class="w-full px-2.5 py-1.5 text-xs border border-blue-700 rounded-lg bg-white text-slate-900 font-extrabold outline-none" />
-                  </div>
-                </div>
-              </div>
-
-              <!-- Interactive Bubble Sheet Preview with Correct / Incorrect / Unanswered Indicators -->
-              <div class="space-y-1.5">
-                <div class="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                  <span>Tap any bubble below to adjust &amp; update preview live:</span>
-                  <button type="button" onclick="autoFillSimulatedAnswers()" class="text-blue-900 hover:underline font-extrabold">
-                    Simulate Scan
-                  </button>
-                </div>
-                <div id="scannedSheetVisualPreview" class="max-h-[340px] overflow-y-auto border border-slate-200 rounded-xl divide-y divide-slate-100 bg-slate-50/50"></div>
-              </div>
-            </div>
-
-            <div class="pt-2 border-t border-slate-100 space-y-2">
-              <div class="grid grid-cols-3 gap-2">
-                <button type="button" onclick="clearCurrentScanPreview()" class="py-2.5 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 text-slate-800 text-xs font-bold">
-                  Clear
-                </button>
-                <button type="button" onclick="downloadCurrentAnnotatedScanImage()" class="py-2.5 px-3 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold">
-                  Save Image
-                </button>
-                <button type="button" onclick="saveManualOrScannedResult()" class="py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow">
-                  Save Score &amp; Sheet
-                </button>
-              </div>
-              <div id="scanFeedbackMsg" class="text-xs font-semibold text-emerald-700 min-h-[16px]"></div>
-            </div>
+        <div id="omrPreviewViewport" class="bg-slate-200/80 rounded-2xl p-2 sm:p-6 overflow-x-auto">
+          <div id="omrScaleFrame" class="omr-scale-frame">
+            <div id="printableSheet" class="a4-sheet"></div>
           </div>
         </div>
       </section>
@@ -1228,6 +1055,7 @@
       lastGasError: "",
       syncTimer: null,
       toastTimer: null,
+      omrZoomFull: false,
       cvReady: Boolean(window.__cvScriptLoaded),
       cameraStream: null,
       autoScanActive: false,
@@ -1257,7 +1085,9 @@
       textEl.textContent = String(message || "");
       banner.classList.remove("hidden");
       if (state.toastTimer) clearTimeout(state.toastTimer);
-      state.toastTimer = setTimeout(() => hideToast(), 5000);
+      state.toastTimer = setTimeout(() => {
+        hideToast();
+      }, 4500);
     }
 
     function hideToast() {
@@ -1267,24 +1097,58 @@
 
     function detectDeviceView() {
       const ua = navigator.userAgent || "";
-      const isIOS = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
       const isAndroid = /Android/i.test(ua);
+      const isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
       const isPortrait = window.innerHeight >= window.innerWidth;
       const isTablet = Math.min(window.innerWidth, window.innerHeight) >= 600;
 
-      document.body.classList.remove("view-ios", "view-android", "android-portrait", "android-tablet");
+      document.body.classList.remove("view-android", "view-ios", "android-portrait", "android-tablet");
       const badge = document.getElementById("deviceBadge");
 
-      if (isIOS) {
-        document.body.classList.add("view-ios");
-        if (badge) badge.textContent = "IOS";
-      } else if (isAndroid) {
+      if (isAndroid) {
         document.body.classList.add("view-android");
         if (isPortrait) document.body.classList.add("android-portrait");
         if (isTablet) document.body.classList.add("android-tablet");
         if (badge) badge.textContent = isTablet ? "ANDROID TABLET" : "ANDROID";
+      } else if (isIOS) {
+        document.body.classList.add("view-ios");
+        if (badge) badge.textContent = isTablet ? "IPAD / IOS" : "IPHONE / IOS";
       } else {
-        if (badge) badge.textContent = "WINDOWS / DESKTOP";
+        if (badge) badge.textContent = "DESKTOP";
+      }
+    }
+
+    function toggleOmrMobileZoom() {
+      state.omrZoomFull = !state.omrZoomFull;
+      const btn = document.getElementById("toggleOmrZoomBtn");
+      if (btn) {
+        btn.textContent = state.omrZoomFull ? "Zoom: 100% Actual" : "Zoom: Fit Screen";
+      }
+      fitOmrPreviewScale();
+    }
+
+    function fitOmrPreviewScale() {
+      const viewport = document.getElementById("omrPreviewViewport");
+      const frame = document.getElementById("omrScaleFrame");
+      const sheet = document.getElementById("printableSheet");
+      if (!viewport || !sheet) return;
+
+      // Measure actual rendered pixel dimensions of 210mm x 297mm on the current device DPI
+      const sheetPxWidth = sheet.offsetWidth || 794;
+      const sheetPxHeight = sheet.offsetHeight || 1123;
+      const isAndroid = document.body.classList.contains("view-android");
+      const horizontalPad = isAndroid ? 16 : 48;
+      const availableWidth = Math.max(260, (viewport.clientWidth || window.innerWidth) - horizontalPad);
+
+      let scale = 1;
+      if (!state.omrZoomFull && availableWidth < sheetPxWidth) {
+        scale = Math.max(0.32, availableWidth / sheetPxWidth);
+      }
+
+      document.documentElement.style.setProperty("--omr-scale", String(scale));
+      if (frame) {
+        frame.style.width = Math.round(sheetPxWidth * scale) + "px";
+        frame.style.height = Math.round(sheetPxHeight * scale) + "px";
       }
     }
 
@@ -2791,16 +2655,6 @@
       `;
 
       fitOmrPreviewScale();
-    }
-
-    function fitOmrPreviewScale() {
-      const viewport = document.getElementById("omrPreviewViewport");
-      const sheet = document.getElementById("printableSheet");
-      if (!viewport || !sheet) return;
-      const availableWidth = viewport.clientWidth - 32;
-      const sheetPxWidth = 794;
-      const scale = availableWidth < sheetPxWidth ? Math.max(0.42, availableWidth / sheetPxWidth) : 1;
-      document.documentElement.style.setProperty("--omr-scale", String(scale));
     }
 
     function exportOmrSheetHtml() {
