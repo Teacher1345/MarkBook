@@ -283,14 +283,14 @@
       grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 
-    /* Full-Page A4 OMR Sheet (210mm x 297mm) */
+    /* Full-Page A4 OMR Sheet (210mm x 297mm) with 0.5in (12.7mm) margins on all sides */
     .a4-sheet {
       width: 210mm;
       height: 297mm;
       background: #ffffff;
       color: #000000;
       box-sizing: border-box;
-      padding: 6mm 7mm;
+      padding: 0.5in;
       position: relative;
       display: flex;
       flex-direction: column;
@@ -335,7 +335,7 @@
     @media print {
       @page {
         size: A4 portrait;
-        margin: 5mm;
+        margin: 0.5in;
       }
 
       * {
@@ -356,9 +356,9 @@
         position: fixed;
         left: 0;
         top: 0;
-        width: 200mm;
-        height: 287mm;
-        padding: 4mm 5mm;
+        width: calc(210mm - 1in);
+        height: calc(297mm - 1in);
+        padding: 0;
         margin: 0;
         border: none;
         box-shadow: none;
@@ -874,7 +874,7 @@
         <div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <h2 class="text-lg font-extrabold text-slate-900">Single-Page A4 OMR Answer Sheet</h2>
-            <p class="text-xs text-slate-500">Auto-fits all items onto 1 A4 page (210mm × 297mm) with fiducial alignment marks &amp; dynamic roll digits.</p>
+            <p class="text-xs text-slate-500">Auto-fits all items onto 1 A4 page (210mm × 297mm) with 0.5-inch margins on all sides &amp; dynamic roll digits.</p>
           </div>
           <div class="flex flex-wrap items-center gap-2">
             <button type="button" onclick="window.print()" class="px-3.5 py-2 rounded-xl bg-blue-900 hover:bg-blue-800 text-white text-xs font-bold shadow">
@@ -2611,8 +2611,90 @@
     }
 
     // =========================================================================
-    // SINGLE-PAGE AUTO-ADJUSTING A4 OMR SHEET RENDERER & EXPORTER
+    // SINGLE-PAGE AUTO-ADJUSTING A4 OMR SHEET RENDERER & EXPORTER (0.5in MARGINS)
     // =========================================================================
+    function buildOmrColumns(items) {
+      const total = Math.max(1, items.length);
+      const maxPerCol = 20;
+
+      // Group items by exam part first
+      const partGroups = [];
+      items.forEach(it => {
+        const last = partGroups[partGroups.length - 1];
+        if (!last || last.partId !== it.partId) {
+          partGroups.push({ partId: it.partId, partTitle: it.partTitle, items: [it] });
+        } else {
+          last.items.push(it);
+        }
+      });
+
+      // Check if separating each exam part into its own column(s) fits within <= 5 columns and <= 20 items/column
+      if (partGroups.length > 1) {
+        const partSeparatedCols = [];
+        partGroups.forEach(pg => {
+          for (let i = 0; i < pg.items.length; i += maxPerCol) {
+            partSeparatedCols.push(pg.items.slice(i, i + maxPerCol));
+          }
+        });
+        if (partSeparatedCols.length <= 5) {
+          return partSeparatedCols;
+        }
+      }
+
+      // Otherwise chunk strictly into columns of 20 items each
+      const chunkedCols = [];
+      for (let i = 0; i < total; i += maxPerCol) {
+        chunkedCols.push(items.slice(i, i + maxPerCol));
+      }
+      return chunkedCols.length > 0 ? chunkedCols : [[]];
+    }
+
+    function computeA4SheetSizing(items, rollDigits) {
+      const columns = buildOmrColumns(items);
+      const colsCount = Math.max(1, columns.length);
+      const rowsPerCol = Math.max(1, ...columns.map(col => col.length));
+      const maxChoices = items.reduce((m, it) => Math.max(m, it.choices.length), 4);
+      const maxPartHeadersInCol = Math.max(
+        1,
+        ...columns.map(col => new Set(col.map(it => it.partId)).size)
+      );
+
+      // Available vertical height inside the 0.5in-margined A4 printable area (~610px below header/roll grid)
+      const availableHeightPx = 610;
+      const partHeaderAllowance = maxPartHeadersInCol * 22;
+      const effectiveHeight = Math.max(220, availableHeightPx - partHeaderAllowance);
+      const maxRowPitchPx = effectiveHeight / Math.max(1, rowsPerCol);
+
+      // Target 15pt to 20pt typography and scale down smoothly only when horizontal column width or row pitch requires it
+      let fontPt = rowsPerCol <= 12 ? 20 : (rowsPerCol <= 16 ? 18 : 16);
+      if (colsCount >= 5) fontPt = Math.min(fontPt, 11);
+      else if (colsCount === 4) fontPt = Math.min(fontPt, 13);
+      else if (colsCount === 3) fontPt = Math.min(fontPt, 15);
+
+      const maxPtByHeight = (maxRowPitchPx - 5) / 1.55;
+      fontPt = Math.max(9.5, Math.min(fontPt, maxPtByHeight));
+
+      // Horizontal fit inside 210mm - 1in (0.5in left + 0.5in right = ~698px)
+      const sheetInnerWidthPx = 698 - (colsCount - 1) * 10 - colsCount * 14;
+      const colInnerWidthPx = sheetInnerWidthPx / colsCount;
+      const numColWidthPx = Math.round(fontPt * 2.15);
+      const maxBubbleByWidth = (colInnerWidthPx - numColWidthPx - 8) / Math.max(2, maxChoices) - 4;
+      const bubblePx = Math.max(14, Math.min(Math.round(fontPt * 1.48), Math.floor(maxBubbleByWidth), Math.floor(maxRowPitchPx - 4)));
+      const rowGapPx = Math.max(2, Math.min(7, Math.floor((maxRowPitchPx - bubblePx) * 0.6)));
+      const bubbleGapPx = bubblePx >= 22 ? 6 : (bubblePx >= 18 ? 4 : 3);
+
+      return {
+        columns,
+        colsCount,
+        rowsPerCol,
+        fontPt: Math.round(fontPt * 10) / 10,
+        bubblePx,
+        numColWidthPx,
+        rowGapPx,
+        bubbleGapPx
+      };
+    }
+
     function renderPrintableSheet() {
       const sheet = document.getElementById("printableSheet");
       if (!sheet) return;
@@ -2620,35 +2702,34 @@
       const items = expandExamItems(ex);
       const rollDigits = getActiveRollDigits();
       const total = items.length;
+      const sizing = computeA4SheetSizing(items, rollDigits);
+      const columns = sizing.columns;
 
-      const colsCount = total <= 30 ? 2 : (total <= 60 ? 3 : 4);
-      const rowsPerCol = Math.ceil(total / colsCount);
-      const bubbleSize = total <= 35 ? 19 : (total <= 65 ? 16 : 14);
-      const fontSize = total <= 35 ? 11 : (total <= 65 ? 10 : 9);
-
-      const columns = [];
-      for (let c = 0; c < colsCount; c++) {
-        columns.push(items.slice(c * rowsPerCol, (c + 1) * rowsPerCol));
+      let rollColsHtml = "";
+      for (let c = 0; c < rollDigits; c++) {
+        let digitsHtml = "";
+        for (let d = 0; d <= 9; d++) {
+          digitsHtml += `<span class="omr-bubble" style="width:13px;height:13px;font-size:8px;">${d}</span>`;
+        }
+        rollColsHtml += `
+          <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
+            <div style="width:15px;height:15px;border:1.5px solid #000;margin-bottom:2px;"></div>
+            ${digitsHtml}
+          </div>
+        `;
       }
 
-      const rollColsHtml = Array.from({ length: rollDigits }).map((_, dIdx) => `
-        <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
-          <div style="width:18px;height:18px;border:1.6px solid #000;background:#fff;"></div>
-          ${Array.from({ length: 10 }).map((__, digit) => `
-            <span class="omr-bubble" style="width:15px;height:15px;font-size:9px;">${digit}</span>
-          `).join("")}
-        </div>
-      `).join("");
-
       sheet.innerHTML = `
-        <!-- TOP FIDUCIAL CORNERS & HEADER -->
-        <div style="display:flex;flex-direction:column;gap:5px;">
-          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;">
+        <div>
+          <!-- TOP FIDUCIAL CORNERS + EXAM HEADER -->
+          <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px;">
             <div class="fiducial-corner"></div>
-            <div style="flex:1;text-align:center;border-bottom:2px solid #000;padding-bottom:4px;">
-              <div style="font-size:15px;font-weight:900;letter-spacing:0.4px;text-transform:uppercase;">${escapeHtml(ex.title || "EXAMINATION ANSWER SHEET")}</div>
-              <div style="font-size:11px;font-weight:700;margin-top:2px;">
-                Grade &amp; Section: <u>${escapeHtml(ex.section || "____________________")}</u> &nbsp;|&nbsp; Total Items: <strong>${total}</strong>
+            <div style="flex:1;text-align:center;line-height:1.2;">
+              <div style="font-size:15px;font-weight:900;text-transform:uppercase;letter-spacing:0.4px;">
+                ${escapeHtml(ex.title || "EXAMINATION ANSWER SHEET")}
+              </div>
+              <div style="font-size:10.5px;font-weight:700;margin-top:2px;">
+                Section: ${escapeHtml(ex.section || "________________")} &nbsp;|&nbsp; Total Items: ${total} &nbsp;|&nbsp; Roll Digits: ${rollDigits}
               </div>
             </div>
             <div class="fiducial-corner"></div>
@@ -2656,16 +2737,16 @@
 
           <!-- STUDENT INFO + ROLL NUMBER GRID + INSTRUCTIONS -->
           <div style="display:flex;align-items:stretch;justify-content:space-between;gap:8px;border:1.5px solid #000;padding:5px 7px;">
-            <div style="flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:5px;font-size:11px;">
-              <div><strong>Name:</strong> _____________________________________________</div>
+            <div style="flex:1;display:flex;flex-direction:column;justify-content:space-between;gap:5px;font-size:10.5px;">
+              <div><strong>Name:</strong> ___________________________________________</div>
               <div><strong>Date:</strong> ___________________ &nbsp;&nbsp; <strong>Score:</strong> _________</div>
-              <div style="border:1px solid #000;padding:4px 6px;font-size:9.5px;line-height:1.3;background:#f8fafc;">
+              <div style="border:1px solid #000;padding:4px 6px;font-size:9px;line-height:1.3;background:#f8fafc;">
                 <strong>INSTRUCTIONS:</strong> ${escapeHtml(ex.instructions || "Shade the circle corresponding to your chosen answer completely.")}
               </div>
             </div>
 
-            <div style="border-left:1.5px solid #000;padding-left:8px;display:flex;flex-direction:column;align-items:center;">
-              <div style="font-size:9.5px;font-weight:900;text-transform:uppercase;margin-bottom:3px;">Roll No. (${rollDigits} Digits)</div>
+            <div style="border-left:1.5px solid #000;padding-left:7px;display:flex;flex-direction:column;align-items:center;">
+              <div style="font-size:9px;font-weight:900;text-transform:uppercase;margin-bottom:3px;">Roll No. (${rollDigits} Digits)</div>
               <div style="display:flex;gap:3px;">
                 ${rollColsHtml}
               </div>
@@ -2673,24 +2754,24 @@
           </div>
         </div>
 
-        <!-- ANSWER BUBBLE COLUMNS (LEFT-ALIGNED ADJACENT CHOICES) -->
-        <div style="flex:1;display:grid;grid-template-columns:repeat(${colsCount}, minmax(0, 1fr));gap:8px;align-content:start;padding:4px 0;">
+        <!-- ANSWER BUBBLE COLUMNS (15PT-20PT AUTO-ADJUSTING TO FIT 1 A4 PAGE WITH 0.5IN MARGINS) -->
+        <div style="flex:1;min-height:0;overflow:hidden;display:grid;grid-template-columns:repeat(${sizing.colsCount}, minmax(0, 1fr));gap:10px;align-content:start;padding:4px 0;">
           ${columns.map(colItems => {
             let lastPart = "";
             return `
-              <div style="border:1.2px solid #000;padding:4px 6px;display:flex;flex-direction:column;gap:2.5px;">
+              <div style="border:1.4px solid #000;padding:5px 7px;display:flex;flex-direction:column;gap:${sizing.rowGapPx}px;">
                 ${colItems.map(it => {
                   const partHeader = it.partTitle !== lastPart
-                    ? `<div style="font-size:9px;font-weight:900;text-transform:uppercase;background:#e2e8f0;padding:1px 4px;margin-top:2px;border-bottom:1px solid #000;">${escapeHtml(it.partTitle)}</div>`
+                    ? `<div style="font-size:10px;font-weight:900;text-transform:uppercase;background:#e2e8f0;padding:2px 5px;margin-top:2px;border-bottom:1px solid #000;">${escapeHtml(it.partTitle)}</div>`
                     : "";
                   lastPart = it.partTitle;
                   return `
                     ${partHeader}
-                    <div style="display:flex;align-items:center;justify-content:flex-start;gap:4px;">
-                      <span style="width:22px;text-align:left;font-weight:800;font-size:${fontSize}px;">${it.num}.</span>
-                      <div style="display:flex;align-items:center;justify-content:flex-start;gap:4px;">
+                    <div style="display:flex;align-items:center;justify-content:flex-start;gap:${sizing.bubbleGapPx}px;">
+                      <span style="width:${sizing.numColWidthPx}px;text-align:left;font-weight:900;font-size:${sizing.fontPt}pt;line-height:1;">${it.num}.</span>
+                      <div style="display:flex;align-items:center;justify-content:flex-start;gap:${sizing.bubbleGapPx}px;">
                         ${it.choices.map(ch => `
-                          <span class="omr-bubble" style="width:${bubbleSize}px;height:${bubbleSize}px;font-size:${fontSize}px;">${ch}</span>
+                          <span class="omr-bubble" style="width:${sizing.bubblePx}px;height:${sizing.bubblePx}px;font-size:${sizing.fontPt}pt;">${ch}</span>
                         `).join("")}
                       </div>
                     </div>
@@ -2704,7 +2785,7 @@
         <!-- BOTTOM FIDUCIAL CORNERS -->
         <div style="display:flex;align-items:center;justify-content:space-between;padding-top:2px;">
           <div class="fiducial-corner"></div>
-          <div style="font-size:9px;font-weight:700;letter-spacing:0.3px;">MARKBOOK OMR · DO NOT FOLD OR STAPLE OVER CORNER SQUARES</div>
+          <div style="font-size:8.5px;font-weight:700;letter-spacing:0.3px;">MARKBOOK OMR · DO NOT FOLD OR STAPLE OVER CORNER SQUARES</div>
           <div class="fiducial-corner"></div>
         </div>
       `;
@@ -2727,10 +2808,10 @@
       if (!sheet) return;
       const htmlContent = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtml(state.currentExam.title || "OMR Sheet")}</title>
         <style>body{margin:0;padding:12px;font-family:Arial,sans-serif;display:flex;justify-content:center;}
-        .a4-sheet{width:210mm;height:297mm;padding:6mm 7mm;box-sizing:border-box;border:1px solid #000;display:flex;flex-direction:column;justify-content:space-between;}
+        .a4-sheet{width:210mm;height:297mm;padding:0.5in;box-sizing:border-box;border:1px solid #000;display:flex;flex-direction:column;justify-content:space-between;}
         .fiducial-corner{width:5mm;height:5mm;background:#000;}
         .omr-bubble{display:inline-flex;align-items:center;justify-content:center;border:1.8px solid #000;border-radius:9999px;font-weight:800;}
-        @media print{@page{size:A4 portrait;margin:5mm;}body{padding:0;}.a4-sheet{border:none;}}</style>
+        @media print{@page{size:A4 portrait;margin:0.5in;}body{padding:0;}.a4-sheet{width:calc(210mm - 1in);height:calc(297mm - 1in);padding:0;border:none;}}</style>
         </head><body><div class="a4-sheet">${sheet.innerHTML}</div></body></html>`;
       const blob = new Blob([htmlContent], { type: "text/html" });
       const url = URL.createObjectURL(blob);
@@ -2745,6 +2826,10 @@
       const ex = state.currentExam;
       const items = expandExamItems(ex);
       const rollDigits = getActiveRollDigits();
+      const sizing = computeA4SheetSizing(items, rollDigits);
+      const scaleRatio = 1240 / 794; // Map 96dpi A4 layout cleanly to 1240x1754 high-res export (0.5in margin = 75px at 150dpi)
+      const marginPx = 75;
+
       const canvas = document.createElement("canvas");
       canvas.width = 1240;
       canvas.height = 1754;
@@ -2753,66 +2838,79 @@
       ctx.fillStyle = "#ffffff";
       ctx.fillRect(0, 0, canvas.width, canvas.height);
 
+      // 4 Corner Fiducial Squares placed exactly at the 0.5-inch (75px) margin boundary
       ctx.fillStyle = "#000000";
-      ctx.fillRect(36, 36, 36, 36);
-      ctx.fillRect(canvas.width - 72, 36, 36, 36);
-      ctx.fillRect(36, canvas.height - 72, 36, 36);
-      ctx.fillRect(canvas.width - 72, canvas.height - 72, 36, 36);
+      ctx.fillRect(marginPx, marginPx, 32, 32);
+      ctx.fillRect(canvas.width - marginPx - 32, marginPx, 32, 32);
+      ctx.fillRect(marginPx, canvas.height - marginPx - 32, 32, 32);
+      ctx.fillRect(canvas.width - marginPx - 32, canvas.height - marginPx - 32, 32, 32);
 
-      ctx.font = "bold 28px Arial";
+      ctx.font = "bold 26px Arial";
       ctx.textAlign = "center";
-      ctx.fillText((ex.title || "EXAMINATION ANSWER SHEET").toUpperCase(), canvas.width / 2, 70);
-      ctx.font = "bold 18px Arial";
-      ctx.fillText(`Section: ${ex.section || "________"}   |   Total Items: ${items.length}   |   Roll Digits: ${rollDigits}`, canvas.width / 2, 102);
+      ctx.fillText((ex.title || "EXAMINATION ANSWER SHEET").toUpperCase(), canvas.width / 2, marginPx + 26);
+      ctx.font = "bold 17px Arial";
+      ctx.fillText(`Section: ${ex.section || "________"}   |   Total Items: ${items.length}   |   Roll Digits: ${rollDigits}`, canvas.width / 2, marginPx + 54);
 
+      const boxTop = marginPx + 74;
+      const boxHeight = 205;
       ctx.strokeStyle = "#000000";
       ctx.lineWidth = 2;
-      ctx.strokeRect(48, 125, canvas.width - 96, 210);
+      ctx.strokeRect(marginPx, boxTop, canvas.width - marginPx * 2, boxHeight);
       ctx.textAlign = "left";
-      ctx.font = "bold 18px Arial";
-      ctx.fillText("Name: ____________________________________________", 66, 165);
-      ctx.fillText("Date: ___________________     Score: __________", 66, 205);
-      ctx.font = "14px Arial";
-      ctx.fillText("Instructions: " + (ex.instructions || "Shade the circle corresponding to your chosen answer.").slice(0, 82), 66, 245);
+      ctx.font = "bold 17px Arial";
+      ctx.fillText("Name: __________________________________________", marginPx + 16, boxTop + 36);
+      ctx.fillText("Date: ___________________     Score: __________", marginPx + 16, boxTop + 74);
+      ctx.font = "13.5px Arial";
+      ctx.fillText("Instructions: " + (ex.instructions || "Shade the circle corresponding to your chosen answer.").slice(0, 74), marginPx + 16, boxTop + 114);
 
-      const rollStartX = canvas.width - 70 - rollDigits * 28;
-      ctx.font = "bold 13px Arial";
-      ctx.fillText(`ROLL NO. (${rollDigits})`, rollStartX, 148);
+      const rollStartX = canvas.width - marginPx - 18 - rollDigits * 27;
+      ctx.font = "bold 12.5px Arial";
+      ctx.fillText(`ROLL NO. (${rollDigits})`, rollStartX, boxTop + 20);
       for (let c = 0; c < rollDigits; c++) {
-        const cx = rollStartX + c * 28 + 10;
-        ctx.strokeRect(cx - 9, 155, 18, 18);
+        const cx = rollStartX + c * 27 + 10;
+        ctx.strokeRect(cx - 9, boxTop + 28, 18, 18);
         for (let d = 0; d < 10; d++) {
-          const cy = 186 + d * 15;
+          const cy = boxTop + 58 + d * 14.5;
           ctx.beginPath();
-          ctx.arc(cx, cy, 6.5, 0, Math.PI * 2);
+          ctx.arc(cx, cy, 6.2, 0, Math.PI * 2);
           ctx.stroke();
         }
       }
 
-      const cols = items.length <= 30 ? 2 : (items.length <= 60 ? 3 : 4);
-      const rowsPerCol = Math.ceil(items.length / cols);
-      const colW = (canvas.width - 110) / cols;
-      const rowH = Math.min(38, (canvas.height - 440) / Math.max(1, rowsPerCol));
+      const cols = sizing.colsCount;
+      const columns = sizing.columns;
+      const rowsPerCol = sizing.rowsPerCol;
+      const printableWidth = canvas.width - marginPx * 2;
+      const colW = printableWidth / cols;
+      const fontPx = Math.round(sizing.fontPt * 1.333 * scaleRatio);
+      const bubbleRadius = Math.max(10, Math.round((sizing.bubblePx * scaleRatio) / 2));
+      const bubbleStep = bubbleRadius * 2 + Math.round(sizing.bubbleGapPx * scaleRatio);
+      const numOffset = Math.round(sizing.numColWidthPx * scaleRatio);
+      const gridTop = boxTop + boxHeight + 36;
+      const gridBottom = canvas.height - marginPx - 48;
+      const rowH = Math.min(bubbleRadius * 2 + 12, (gridBottom - gridTop) / Math.max(1, rowsPerCol));
 
-      items.forEach((it, idx) => {
-        const col = Math.floor(idx / rowsPerCol);
-        const row = idx % rowsPerCol;
-        const x = 56 + col * colW;
-        const y = 370 + row * rowH;
+      columns.forEach((colItems, col) => {
+        colItems.forEach((it, row) => {
+          const x = marginPx + 10 + col * colW;
+          const y = gridTop + row * rowH;
 
-        ctx.font = "bold 16px Arial";
-        ctx.fillStyle = "#000000";
-        ctx.fillText(`${it.num}.`, x, y + 6);
-
-        it.choices.forEach((ch, cIdx) => {
-          const bx = x + 44 + cIdx * 32;
-          ctx.beginPath();
-          ctx.arc(bx, y, 12, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.font = "bold 13px Arial";
-          ctx.textAlign = "center";
-          ctx.fillText(ch, bx, y + 4.5);
+          ctx.font = `bold ${fontPx}px Arial`;
+          ctx.fillStyle = "#000000";
           ctx.textAlign = "left";
+          ctx.fillText(`${it.num}.`, x, y + Math.round(fontPx * 0.35));
+
+          it.choices.forEach((ch, cIdx) => {
+            const bx = x + numOffset + bubbleRadius + cIdx * bubbleStep;
+            ctx.lineWidth = 2.2;
+            ctx.beginPath();
+            ctx.arc(bx, y, bubbleRadius, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.font = `bold ${fontPx}px Arial`;
+            ctx.textAlign = "center";
+            ctx.fillText(ch, bx, y + Math.round(fontPx * 0.35));
+            ctx.textAlign = "left";
+          });
         });
       });
 
