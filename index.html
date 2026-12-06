@@ -23,7 +23,7 @@
   <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
     import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
-    import { getFirestore, doc, setDoc, deleteDoc, onSnapshot, collection } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+    import { getFirestore, doc, getDoc, setDoc, deleteDoc, onSnapshot, collection, getDocs } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 
     window.__mbCloud = {
       ready: false,
@@ -32,13 +32,83 @@
       db: null,
       user: null,
       unsubWorkspace: null,
-      unsubScans: null
+      unsubScans: null,
+      unsubAccount: null
+    };
+
+    function getAppId() {
+      return typeof __app_id !== "undefined" && __app_id ? String(__app_id) : "markbook-default";
+    }
+
+    // Save or lookup teacher account directory in Firestore so Username & Email resolve to the exact same sync scope across devices
+    window.syncAccountDirectory = async function (accountObj) {
+      try {
+        if (!window.__mbCloud.ready || !window.__mbCloud.db || !accountObj || !accountObj.scope) return null;
+        const appId = getAppId();
+        const ref = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_accounts", accountObj.scope);
+        const snap = await getDoc(ref);
+        if (snap.exists()) {
+          const existing = snap.data();
+          const merged = {
+            ...existing,
+            name: accountObj.name || existing.name,
+            school: accountObj.school || existing.school || "",
+            updatedAt: new Date().toISOString()
+          };
+          await setDoc(ref, merged, { merge: true });
+          return merged;
+        } else {
+          const created = {
+            email: accountObj.email,
+            name: accountObj.name,
+            school: accountObj.school || "",
+            password: accountObj.password || "",
+            scope: accountObj.scope,
+            updatedAt: new Date().toISOString()
+          };
+          await setDoc(ref, created, { merge: true });
+          return created;
+        }
+      } catch (err) {
+        console.warn("Account directory sync skipped:", err);
+        return null;
+      }
+    };
+
+    window.lookupRemoteAccount = async function (rawIdentifier) {
+      try {
+        if (!window.__mbCloud.ready || !window.__mbCloud.db || !rawIdentifier) return null;
+        const norm = String(rawIdentifier).trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+        const appId = getAppId();
+        // Direct match on scope
+        const directRef = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_accounts", norm);
+        const directSnap = await getDoc(directRef);
+        if (directSnap.exists()) return directSnap.data();
+
+        // Fallback: check all accounts for matching username or email prefix
+        const colRef = collection(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_accounts");
+        const qs = await getDocs(colRef);
+        let found = null;
+        qs.forEach(d => {
+          const data = d.data();
+          const dName = String(data.name || "").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+          const dEmail = String(data.email || "").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+          const dPrefix = String(data.email || "").split("@")[0].trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+          if (dName === norm || dEmail === norm || dPrefix === norm) {
+            found = data;
+          }
+        });
+        return found;
+      } catch (err) {
+        console.warn("Remote account lookup skipped:", err);
+        return null;
+      }
     };
 
     window.saveWorkspaceToCloud = async function (scope, payload) {
       try {
         if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope) return false;
-        const appId = typeof __app_id !== "undefined" ? __app_id : "markbook-default";
+        const appId = getAppId();
         const ref = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_workspaces", scope);
         await setDoc(ref, {
           sections: payload.sections || [],
@@ -57,7 +127,7 @@
     window.saveScanRecordToCloud = async function (scanRecord, scope) {
       try {
         if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope || !scanRecord || !scanRecord.id) return false;
-        const appId = typeof __app_id !== "undefined" ? __app_id : "markbook-default";
+        const appId = getAppId();
         const ref = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_scans_" + scope, scanRecord.id);
         await setDoc(ref, scanRecord, { merge: true });
         return true;
@@ -67,13 +137,52 @@
       }
     };
 
-    window.startAccountCloudListeners = function (scope) {
+    window.pullWorkspaceFromCloudNow = async function (scope) {
+      try {
+        if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope) return false;
+        const appId = getAppId();
+        const wsRef = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_workspaces", scope);
+        const wsSnap = await getDoc(wsRef);
+        if (wsSnap.exists() && typeof window.applyRemoteAccountWorkspace === "function") {
+          window.applyRemoteAccountWorkspace(wsSnap.data());
+        } else if (typeof state !== "undefined" && (state.exams.length > 0 || state.sections.length > 0)) {
+          // Seed cloud with existing local device data if cloud is empty
+          await window.saveWorkspaceToCloud(scope, {
+            sections: state.sections,
+            rosters: state.rosters,
+            exams: state.exams,
+            activeSection: state.activeSection
+          });
+        }
+
+        const scansCol = collection(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_scans_" + scope);
+        const qs = await getDocs(scansCol);
+        const list = [];
+        qs.forEach(d => list.push(d.data()));
+        if (list.length > 0 && typeof window.mergeCloudGradedSheets === "function") {
+          window.mergeCloudGradedSheets(list);
+        } else if (typeof state !== "undefined" && state.scans.length > 0) {
+          for (const sc of state.scans) {
+            await window.saveScanRecordToCloud(sc, scope);
+          }
+        }
+        return true;
+      } catch (err) {
+        console.warn("Initial cloud pull skipped:", err);
+        return false;
+      }
+    };
+
+    window.startAccountCloudListeners = async function (scope) {
       try {
         if (!window.__mbCloud.ready || !window.__mbCloud.db || !scope) return;
-        const appId = typeof __app_id !== "undefined" ? __app_id : "markbook-default";
+        const appId = getAppId();
 
         if (window.__mbCloud.unsubWorkspace) window.__mbCloud.unsubWorkspace();
         if (window.__mbCloud.unsubScans) window.__mbCloud.unsubScans();
+
+        // Immediately pull existing cloud data first so new devices never overwrite cloud exams with empty local state
+        await window.pullWorkspaceFromCloudNow(scope);
 
         const wsRef = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_workspaces", scope);
         window.__mbCloud.unsubWorkspace = onSnapshot(wsRef, (snap) => {
@@ -118,6 +227,7 @@
           window.__mbCloud.ready = Boolean(user);
           if (user && typeof state !== "undefined" && state.user && state.user.provider !== "offline") {
             const scope = String(state.user.scope || state.user.email || "").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+            window.syncAccountDirectory(state.user);
             window.startAccountCloudListeners(scope);
           }
         });
@@ -354,7 +464,7 @@
           <!-- Auto-Sync Status & Manual Sync -->
           <button type="button" id="syncNowBtn" onclick="performFullCloudSync(true)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition">
             <span>Sync Now</span>
-            <span id="syncIndicator" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-800/80">Auto 20s</span>
+            <span id="syncIndicator" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-800/80">Connecting...</span>
           </button>
 
           <button type="button" onclick="toggleTeacherProfileDrawer()" class="px-2.5 py-1.5 rounded-lg bg-blue-800 hover:bg-blue-700 text-amber-200 text-xs font-bold transition">
@@ -1040,10 +1150,10 @@
               <thead>
                 <tr class="border-b border-slate-200 text-slate-500 uppercase">
                   <th class="py-2 px-3">Item</th>
-                  <th class="py-2 px-3">Part</th>
+                  <th class="py-2 px-3">Part / Section</th>
                   <th class="py-2 px-3">Key</th>
-                  <th class="py-2 px-3">Correct %</th>
-                  <th class="py-2 px-3">Choice Counts</th>
+                  <th class="py-2 px-3">% Correct</th>
+                  <th class="py-2 px-3">Choice Distribution</th>
                 </tr>
               </thead>
               <tbody id="itemAnalysisBody" class="divide-y divide-slate-100"></tbody>
@@ -1053,17 +1163,18 @@
       </section>
     </main>
 
-    <footer class="py-3 text-center text-[11px] text-slate-400">
+    <!-- FOOTER -->
+    <footer class="py-4 text-center text-xs text-slate-400">
       Developed by PVNJ
     </footer>
   </div>
 
   <script>
     // =========================================================================
-    // CONFIGURATION & SAFE STORAGE FALLBACK (WORKS IN SANDBOXED / OFFLINE MODES)
+    // CONFIGURATION & SAFE STORAGE WRAPPERS
     // =========================================================================
     const GAS_WEB_APP_URL = "https://script.google.com/macros/s/REPLACE_WITH_YOUR_DEPLOYMENT_ID/exec";
-    const STORAGE_PREFIX = "markbook_v2_";
+    const STORAGE_PREFIX = "markbook_v5_";
     const ACCOUNTS_KEY = STORAGE_PREFIX + "known_accounts";
     const ACTIVE_SESSION_KEY = STORAGE_PREFIX + "active_session";
 
@@ -1072,20 +1183,18 @@
     function safeGetItem(key) {
       try {
         const val = window.localStorage.getItem(key);
-        if (val !== null) return val;
+        return val !== null ? val : (memoryStorageFallback.get(key) || null);
       } catch (e) {
-        // Sandboxed iframe or blocked localStorage
+        return memoryStorageFallback.get(key) || null;
       }
-      return memoryStorageFallback.has(key) ? memoryStorageFallback.get(key) : null;
     }
 
     function safeSetItem(key, value) {
-      const strVal = String(value);
-      memoryStorageFallback.set(key, strVal);
+      memoryStorageFallback.set(key, String(value));
       try {
-        window.localStorage.setItem(key, strVal);
+        window.localStorage.setItem(key, String(value));
       } catch (e) {
-        // Keep in memoryStorageFallback seamlessly
+        // Ignore in restricted storage environments
       }
     }
 
@@ -1099,7 +1208,7 @@
     }
 
     // =========================================================================
-    // APPLICATION STATE (BLANK DEFAULT SECTIONS & ROSTERS)
+    // APPLICATION STATE
     // =========================================================================
     const state = {
       user: null,
@@ -1141,6 +1250,704 @@
       },
       cvReady: Boolean(window.__cvScriptLoaded)
     };
+
+    // =========================================================================
+    // DEVICE DETECTION & NAVIGATION TABS
+    // =========================================================================
+    function setDeviceViewMode(mode) {
+      state.deviceViewMode = mode || "auto";
+      const body = document.body;
+      body.classList.remove("view-windows", "view-android", "view-ios", "android-portrait", "android-tablet");
+
+      let resolved = state.deviceViewMode;
+      if (resolved === "auto") {
+        const ua = navigator.userAgent || "";
+        if (/iPad|iPhone|iPod/.test(ua)) resolved = "ios";
+        else if (/Android/.test(ua)) resolved = "android";
+        else resolved = "windows";
+      }
+
+      body.classList.add("view-" + resolved);
+      if (resolved === "android" && window.innerHeight > window.innerWidth) {
+        body.classList.add("android-portrait");
+        if (window.innerWidth >= 600) body.classList.add("android-tablet");
+      }
+
+      const badge = document.getElementById("deviceBadge");
+      if (badge) {
+        badge.textContent = resolved.toUpperCase() + (state.deviceViewMode === "auto" ? " (Auto)" : "");
+      }
+
+      const vp = document.getElementById("omrPreviewViewport");
+      if (vp) {
+        const availW = Math.max(280, vp.clientWidth - 24);
+        const a4Px = 794;
+        const scale = availW < a4Px ? Math.max(0.36, availW / a4Px) : 1;
+        document.documentElement.style.setProperty("--omr-scale", String(scale));
+      }
+    }
+
+    function switchTab(tabId) {
+      state.activeTab = tabId;
+      document.querySelectorAll(".tab-panel").forEach(panel => {
+        panel.classList.toggle("hidden", panel.id !== "tab-" + tabId);
+      });
+      document.querySelectorAll(".tab-btn").forEach(btn => {
+        const active = btn.dataset.tab === tabId;
+        btn.className = active
+          ? "tab-btn px-3 py-2 rounded-lg text-xs font-bold bg-blue-900 text-white"
+          : "tab-btn px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200";
+      });
+
+      if (tabId !== "scan" && state.cameraStream) {
+        stopCameraFeed();
+      }
+      if (tabId === "omr") {
+        setDeviceViewMode(state.deviceViewMode);
+        renderPrintableSheet();
+      } else if (tabId === "scan") {
+        renderScannerContext();
+        renderScannedSheetVisualPreview();
+      } else if (tabId === "scores") {
+        renderScoresTable();
+      } else if (tabId === "analysis") {
+        renderItemAnalysis();
+      } else if (tabId === "details") {
+        renderExamDetailsHub();
+      }
+    }
+
+    function openCurrentExamDetails() {
+      switchTab("details");
+    }
+
+    // =========================================================================
+    // SECTIONS & ROSTER MANAGEMENT
+    // =========================================================================
+    function syncSectionDropdowns() {
+      const ids = ["activeSectionSelect", "rosterSectionSelect", "examSectionSelect", "examFilterSectionSelect"];
+      ids.forEach(id => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        const currentVal = el.value;
+        const placeholder = id === "examFilterSectionSelect" ? "All classes" : "-- Select Section --";
+        el.innerHTML = `<option value="">${placeholder}</option>` +
+          state.sections.map(sec => `<option value="${escapeHtml(sec)}">${escapeHtml(sec)}</option>`).join("");
+        if (id === "activeSectionSelect" || id === "rosterSectionSelect") {
+          el.value = state.activeSection || "";
+        } else if (id === "examSectionSelect") {
+          el.value = state.currentExam.section || state.activeSection || "";
+        } else if (state.sections.includes(currentVal)) {
+          el.value = currentVal;
+        }
+      });
+    }
+
+    function addNewSection() {
+      const inp = document.getElementById("newSectionInput");
+      const name = String(inp && inp.value || "").trim();
+      if (!name) return;
+      if (!state.sections.includes(name)) {
+        state.sections.push(name);
+      }
+      if (!state.rosters[name]) {
+        state.rosters[name] = [];
+      }
+      state.activeSection = name;
+      if (!state.currentExam.section) {
+        state.currentExam.section = name;
+      }
+      inp.value = "";
+      saveLocalWorkspace();
+      renderAll();
+      showToast(`Section "${name}" added.`);
+    }
+
+    function onActiveSectionChange(sec) {
+      state.activeSection = sec || "";
+      saveLocalWorkspace();
+      renderAll();
+    }
+
+    function onRosterSectionChange(sec) {
+      state.activeSection = sec || "";
+      saveLocalWorkspace();
+      renderAll();
+    }
+
+    function promptDeleteActiveSection() {
+      promptDeleteSection(state.activeSection);
+    }
+
+    function promptDeleteSection(sec) {
+      if (!sec) {
+        showToast("Select a section first.");
+        return;
+      }
+      state.pendingDeleteSection = sec;
+      const bar = document.getElementById("deleteSectionConfirmBar");
+      const txt = document.getElementById("deleteSectionConfirmText");
+      if (txt) txt.textContent = `Delete section "${sec}" and all learners in its roster?`;
+      if (bar) bar.classList.remove("hidden");
+    }
+
+    function confirmDeleteSection() {
+      const sec = state.pendingDeleteSection;
+      if (!sec) return;
+      state.sections = state.sections.filter(s => s !== sec);
+      delete state.rosters[sec];
+      if (state.activeSection === sec) {
+        state.activeSection = state.sections[0] || "";
+      }
+      state.pendingDeleteSection = "";
+      cancelDeleteSection();
+      saveLocalWorkspace();
+      renderAll();
+      showToast(`Deleted section "${sec}".`);
+    }
+
+    function cancelDeleteSection() {
+      state.pendingDeleteSection = "";
+      const bar = document.getElementById("deleteSectionConfirmBar");
+      if (bar) bar.classList.add("hidden");
+    }
+
+    function addStudentToRoster() {
+      const sec = state.activeSection;
+      if (!sec) {
+        showToast("Create or select a section first.");
+        return;
+      }
+      const rollInp = document.getElementById("studentRollInput");
+      const nameInp = document.getElementById("studentNameInput");
+      const rawRoll = sanitizeRollDigits(rollInp.value, 8);
+      const name = String(nameInp.value || "").trim();
+      if (!name) {
+        showToast("Enter the learner's full name.");
+        return;
+      }
+      const list = state.rosters[sec] || [];
+      const roll = rawRoll || String(list.length + 1).padStart(getExamRollDigits(), "0");
+      const existingIdx = list.findIndex(s => s.roll === roll);
+      if (existingIdx >= 0) {
+        list[existingIdx].name = name;
+      } else {
+        list.push({ roll, name });
+      }
+      state.rosters[sec] = list;
+      rollInp.value = "";
+      nameInp.value = "";
+      saveLocalWorkspace();
+      renderRosterTable();
+      renderScannerContext();
+      showToast(`Added ${name} (Roll: ${roll}) to ${sec}.`);
+    }
+
+    function importBulkRoster() {
+      const sec = state.activeSection;
+      if (!sec) {
+        showToast("Create or select a section first.");
+        return;
+      }
+      const ta = document.getElementById("bulkRosterTextarea");
+      const lines = String(ta.value || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+      if (!lines.length) return;
+
+      const list = state.rosters[sec] || [];
+      lines.forEach(line => {
+        const parts = line.split(/,|\t/);
+        let roll = "";
+        let name = "";
+        if (parts.length >= 2 && /^\d{1,8}$/.test(parts[0].trim())) {
+          roll = sanitizeRollDigits(parts[0].trim(), 8);
+          name = parts.slice(1).join(" ").trim();
+        } else {
+          roll = String(list.length + 1).padStart(getExamRollDigits(), "0");
+          name = line;
+        }
+        if (name) {
+          const idx = list.findIndex(s => s.roll === roll);
+          if (idx >= 0) list[idx].name = name;
+          else list.push({ roll, name });
+        }
+      });
+
+      state.rosters[sec] = list;
+      ta.value = "";
+      saveLocalWorkspace();
+      renderRosterTable();
+      renderScannerContext();
+      showToast(`Imported ${lines.length} learners into ${sec}.`);
+    }
+
+    function removeStudentFromRoster(roll) {
+      const sec = state.activeSection;
+      if (!sec || !state.rosters[sec]) return;
+      state.rosters[sec] = state.rosters[sec].filter(s => s.roll !== roll);
+      saveLocalWorkspace();
+      renderRosterTable();
+      renderScannerContext();
+    }
+
+    function renderRosterTable() {
+      const tbody = document.getElementById("rosterTableBody");
+      const countLbl = document.getElementById("rosterCountLabel");
+      const sec = state.activeSection;
+      const list = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
+      if (countLbl) countLbl.textContent = String(list.length);
+      if (!tbody) return;
+
+      if (!list.length) {
+        tbody.innerHTML = `<tr><td colspan="3" class="py-6 text-center text-slate-400">No learners in this section yet.</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = list.map(st => `
+        <tr class="hover:bg-slate-50">
+          <td class="py-2 px-3 font-mono font-bold text-blue-950">${escapeHtml(st.roll)}</td>
+          <td class="py-2 px-3 font-semibold text-slate-800">${escapeHtml(st.name)}</td>
+          <td class="py-2 px-3 text-right">
+            <button type="button" onclick="removeStudentFromRoster('${escapeHtml(st.roll)}')" class="text-rose-600 hover:underline font-bold">Remove</button>
+          </td>
+        </tr>
+      `).join("");
+    }
+
+    // =========================================================================
+    // MULTI-PART EXAM BUILDER, ANSWER KEY & SINGLE-PAGE A4 OMR SHEET
+    // =========================================================================
+    function getOptionsForPart(part) {
+      if (!part) return ["A", "B", "C", "D"];
+      if (part.type === "tf") return ["T", "F"];
+      const cnt = Math.max(2, Math.min(8, Number(part.choiceCount) || 4));
+      return ["A", "B", "C", "D", "E", "F", "G", "H"].slice(0, cnt);
+    }
+
+    function expandExamItems() {
+      const parts = Array.isArray(state.currentExam && state.currentExam.parts) ? state.currentExam.parts : [];
+      const items = [];
+      let num = 1;
+      parts.forEach((part, pIdx) => {
+        const count = Math.max(0, Math.min(100, Number(part.itemCount) || 0));
+        const options = getOptionsForPart(part);
+        for (let i = 0; i < count && num <= 100; i++) {
+          items.push({
+            num,
+            partIndex: pIdx,
+            partTitle: part.title || `Part ${pIdx + 1}`,
+            type: part.type || "mcq",
+            options
+          });
+          num++;
+        }
+      });
+      return items;
+    }
+
+    function resetDraftExam() {
+      state.currentExam = {
+        id: "exam_" + Date.now(),
+        title: "Quarter Assessment",
+        section: state.activeSection || "",
+        instructions: "Shade the circle corresponding to the best answer completely using a dark pencil or black/blue pen.",
+        rollDigits: 5,
+        totalItemsTarget: 30,
+        parts: [
+          { id: "part_1", title: "Part I. Multiple Choice", type: "mcq", choiceCount: 4, itemCount: 30 }
+        ],
+        answerKey: {},
+        updatedAt: new Date().toISOString()
+      };
+    }
+
+    function createNewExamDraft() {
+      resetDraftExam();
+      renderAll();
+      switchTab("builder");
+    }
+
+    function loadExamIntoBuilder(examId, navigateToDetails = true) {
+      const found = state.exams.find(e => e.id === examId);
+      if (!found) return;
+      state.currentExam = JSON.parse(JSON.stringify(found));
+      if (!state.currentExam.rollDigits) state.currentExam.rollDigits = 5;
+      if (!state.currentExam.totalItemsTarget) {
+        state.currentExam.totalItemsTarget = expandExamItems().length || 30;
+      }
+      renderAll();
+      if (navigateToDetails) switchTab("details");
+    }
+
+    function onExamMetaChange() {
+      state.currentExam.title = String(document.getElementById("examTitleInput")?.value || "");
+      state.currentExam.section = String(document.getElementById("examSectionSelect")?.value || "");
+      state.currentExam.instructions = String(document.getElementById("examInstructionsInput")?.value || "");
+      state.currentExam.updatedAt = new Date().toISOString();
+      updateActiveExamBadge();
+      renderPrintableSheet();
+    }
+
+    function onRollDigitsChange(val) {
+      const d = Math.max(2, Math.min(8, Number(val) || 5));
+      state.currentExam.rollDigits = d;
+      state.currentExam.updatedAt = new Date().toISOString();
+      renderPrintableSheet();
+      renderScannerContext();
+    }
+
+    function onTotalExamItemsChange(val) {
+      const target = Math.max(1, Math.min(100, Number(val) || 1));
+      state.currentExam.totalItemsTarget = target;
+      if (state.currentExam.parts.length === 1) {
+        state.currentExam.parts[0].itemCount = target;
+      }
+      state.currentExam.updatedAt = new Date().toISOString();
+      renderBuilder();
+      renderPrintableSheet();
+    }
+
+    function addExamPart() {
+      const allocated = expandExamItems().length;
+      const target = Number(state.currentExam.totalItemsTarget) || 30;
+      const remaining = Math.max(1, target - allocated);
+      const nextIdx = state.currentExam.parts.length + 1;
+      state.currentExam.parts.push({
+        id: "part_" + Date.now() + "_" + nextIdx,
+        title: `Part ${nextIdx}. Multiple Choice`,
+        type: "mcq",
+        choiceCount: 4,
+        itemCount: Math.min(remaining, 10)
+      });
+      renderBuilder();
+      renderPrintableSheet();
+    }
+
+    function updateExamPart(idx, field, value) {
+      const part = state.currentExam.parts[idx];
+      if (!part) return;
+      if (field === "title") part.title = String(value || "");
+      else if (field === "type") {
+        part.type = value;
+        part.choiceCount = value === "tf" ? 2 : (part.choiceCount || 4);
+      } else if (field === "choiceCount") {
+        part.choiceCount = Math.max(2, Math.min(8, Number(value) || 4));
+      } else if (field === "itemCount") {
+        part.itemCount = Math.max(1, Math.min(100, Number(value) || 1));
+      }
+      state.currentExam.updatedAt = new Date().toISOString();
+      renderBuilder();
+      renderPrintableSheet();
+    }
+
+    function removeExamPart(idx) {
+      if (state.currentExam.parts.length <= 1) {
+        showToast("An exam must have at least one part.");
+        return;
+      }
+      state.currentExam.parts.splice(idx, 1);
+      renderBuilder();
+      renderPrintableSheet();
+    }
+
+    function setAnswerKeyItem(itemNum, opt) {
+      const k = String(itemNum);
+      if (state.currentExam.answerKey[k] === opt) {
+        delete state.currentExam.answerKey[k];
+      } else {
+        state.currentExam.answerKey[k] = opt;
+      }
+      state.currentExam.updatedAt = new Date().toISOString();
+      renderBuilder();
+      renderExamDetailsHub();
+    }
+
+    function resetAnswerKey() {
+      state.currentExam.answerKey = {};
+      renderBuilder();
+      renderExamDetailsHub();
+      showToast("Answer key cleared.");
+    }
+
+    function saveCurrentExam() {
+      onExamMetaChange();
+      if (!state.currentExam.id) state.currentExam.id = "exam_" + Date.now();
+      state.currentExam.updatedAt = new Date().toISOString();
+      const copy = JSON.parse(JSON.stringify(state.currentExam));
+      const idx = state.exams.findIndex(e => e.id === copy.id);
+      if (idx >= 0) {
+        state.exams[idx] = copy;
+      } else {
+        state.exams.unshift(copy);
+      }
+      saveLocalWorkspace();
+      renderAll();
+      showToast(`Saved "${copy.title}" & synced across devices.`);
+    }
+
+    function renderBuilder() {
+      const titleInp = document.getElementById("examTitleInput");
+      const secSel = document.getElementById("examSectionSelect");
+      const rollSel = document.getElementById("rollDigitsSelect");
+      const totInp = document.getElementById("totalExamItemsInput");
+      const totSel = document.getElementById("totalExamItemsSelect");
+      const instInp = document.getElementById("examInstructionsInput");
+      const allocBadge = document.getElementById("allocatedExamItemsBadge");
+
+      if (titleInp && document.activeElement !== titleInp) titleInp.value = state.currentExam.title || "";
+      if (secSel) secSel.value = state.currentExam.section || state.activeSection || "";
+      if (rollSel) rollSel.value = String(getExamRollDigits());
+      if (instInp && document.activeElement !== instInp) instInp.value = state.currentExam.instructions || "";
+
+      const target = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 30));
+      if (totInp && document.activeElement !== totInp) totInp.value = String(target);
+      if (totSel) {
+        if (!totSel.options.length) {
+          let optsHtml = "";
+          for (let i = 1; i <= 100; i++) {
+            optsHtml += `<option value="${i}">${i} items</option>`;
+          }
+          totSel.innerHTML = optsHtml;
+        }
+        totSel.value = String(target);
+      }
+
+      const items = expandExamItems();
+      const allocated = items.length;
+      if (allocBadge) {
+        allocBadge.textContent = `${allocated} / ${target}`;
+        allocBadge.className = allocated === target
+          ? "shrink-0 px-2.5 py-2 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold"
+          : "shrink-0 px-2.5 py-2 rounded-xl bg-amber-100 text-amber-800 text-xs font-extrabold";
+      }
+
+      const partsContainer = document.getElementById("examPartsContainer");
+      if (partsContainer) {
+        partsContainer.innerHTML = state.currentExam.parts.map((part, idx) => {
+          let countOptions = "";
+          for (let c = 1; c <= 100; c++) {
+            countOptions += `<option value="${c}" ${Number(part.itemCount) === c ? "selected" : ""}>${c} items</option>`;
+          }
+          return `
+            <div class="p-3 rounded-xl border border-slate-200 bg-slate-50/70 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+              <div class="sm:col-span-4">
+                <input type="text" value="${escapeHtml(part.title || "")}" onchange="updateExamPart(${idx}, 'title', this.value)"
+                  class="w-full px-2.5 py-1.5 text-xs font-bold border border-slate-300 rounded-lg bg-white outline-none" />
+              </div>
+              <div class="sm:col-span-3">
+                <select onchange="updateExamPart(${idx}, 'type', this.value)" class="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white outline-none">
+                  <option value="mcq" ${part.type !== "tf" ? "selected" : ""}>Multiple Choice</option>
+                  <option value="tf" ${part.type === "tf" ? "selected" : ""}>True or False</option>
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <select onchange="updateExamPart(${idx}, 'choiceCount', this.value)" ${part.type === "tf" ? "disabled" : ""}
+                  class="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white outline-none disabled:opacity-50">
+                  <option value="3" ${Number(part.choiceCount) === 3 ? "selected" : ""}>3 (A–C)</option>
+                  <option value="4" ${Number(part.choiceCount) === 4 || !part.choiceCount ? "selected" : ""}>4 (A–D)</option>
+                  <option value="5" ${Number(part.choiceCount) === 5 ? "selected" : ""}>5 (A–E)</option>
+                  <option value="6" ${Number(part.choiceCount) === 6 ? "selected" : ""}>6 (A–F)</option>
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <select onchange="updateExamPart(${idx}, 'itemCount', this.value)" class="w-full px-2.5 py-1.5 text-xs font-extrabold text-blue-950 border border-slate-300 rounded-lg bg-white outline-none">
+                  ${countOptions}
+                </select>
+              </div>
+              <div class="sm:col-span-1 text-right">
+                <button type="button" onclick="removeExamPart(${idx})" class="px-2 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-bold">✕</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+
+      // Render Official Answer Key with left-aligned choices directly adjacent to each item number
+      const keyGrid = document.getElementById("answerKeyGrid");
+      const keyCounter = document.getElementById("keyProgressCounter");
+      const keyedCount = Object.keys(state.currentExam.answerKey || {}).length;
+      if (keyCounter) keyCounter.textContent = `${keyedCount} / ${items.length}`;
+
+      if (keyGrid) {
+        keyGrid.innerHTML = items.map(it => {
+          const selected = state.currentExam.answerKey[String(it.num)] || "";
+          return `
+            <div class="px-4 py-2 flex items-center justify-start gap-2.5 hover:bg-slate-50">
+              <span class="w-8 text-xs font-black text-slate-800 text-left shrink-0">${it.num}.</span>
+              <div class="flex items-center gap-1.5">
+                ${it.options.map(opt => `
+                  <button type="button" onclick="setAnswerKeyItem(${it.num}, '${opt}')"
+                    class="w-7 h-7 rounded-full border-2 text-xs font-extrabold transition ${
+                      selected === opt
+                        ? "bg-blue-900 border-blue-900 text-amber-300 shadow-sm"
+                        : "bg-white border-slate-300 text-slate-700 hover:border-blue-600"
+                    }">
+                    ${opt}
+                  </button>
+                `).join("")}
+              </div>
+              <span class="text-[11px] text-slate-400 ml-2 truncate">${escapeHtml(it.partTitle)}</span>
+            </div>
+          `;
+        }).join("");
+      }
+    }
+
+    function renderPrintableSheet() {
+      const sheet = document.getElementById("printableSheet");
+      if (!sheet) return;
+      const items = expandExamItems();
+      const rollDigits = getExamRollDigits();
+      const half = Math.ceil(items.length / 2);
+      const leftItems = items.slice(0, half);
+      const rightItems = items.slice(half);
+      const bubblePx = items.length > 70 ? 15 : items.length > 50 ? 17 : 20;
+      const fontPx = items.length > 70 ? 10 : 12;
+
+      const renderColumnHtml = (colItems) => colItems.map(it => `
+        <div style="display:flex;align-items:center;justify-content:flex-start;gap:5px;padding:1.5px 0;">
+          <span style="width:22px;font-size:${fontPx}px;font-weight:800;text-align:left;color:#000;">${it.num}.</span>
+          <div style="display:flex;align-items:center;gap:4px;">
+            ${it.options.map(opt => `
+              <span class="omr-bubble" style="width:${bubblePx}px;height:${bubblePx}px;font-size:${fontPx - 1}px;">${opt}</span>
+            `).join("")}
+          </div>
+        </div>
+      `).join("");
+
+      const rollColsHtml = Array.from({ length: rollDigits }).map(() => `
+        <div style="display:flex;flex-direction:column;align-items:center;gap:2px;">
+          <div style="width:16px;height:16px;border:1.5px solid #000;"></div>
+          ${Array.from({ length: 10 }).map((_, d) => `
+            <span class="omr-bubble" style="width:14px;height:14px;font-size:9px;">${d}</span>
+          `).join("")}
+        </div>
+      `).join("");
+
+      sheet.innerHTML = `
+        <div style="display:flex;flex-direction:column;height:100%;justify-content:space-between;font-family:Arial,Helvetica,sans-serif;">
+          <!-- TOP HEADER & FIDUCIAL MARKS -->
+          <div>
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;">
+              <div class="fiducial-corner"></div>
+              <div style="text-align:center;flex:1;padding:0 8px;">
+                <div style="font-size:15px;font-weight:900;letter-spacing:0.4px;text-transform:uppercase;">
+                  ${escapeHtml(state.currentExam.title || "EXAMINATION ANSWER SHEET")}
+                </div>
+                <div style="font-size:11px;font-weight:700;">
+                  ${escapeHtml(state.currentExam.section || "Grade & Section")} ${state.user && state.user.school ? " · " + escapeHtml(state.user.school) : ""}
+                </div>
+              </div>
+              <div class="fiducial-corner"></div>
+            </div>
+
+            <!-- STUDENT INFO & ROLL NUMBER BOX -->
+            <div style="display:grid;grid-template-columns:1.25fr 1fr;gap:8px;border:1.8px solid #000;padding:5px 7px;margin-bottom:4px;">
+              <div style="display:flex;flex-direction:column;justify-content:space-between;font-size:11px;font-weight:700;">
+                <div style="border-bottom:1px solid #000;padding-bottom:3px;">Name:</div>
+                <div style="border-bottom:1px solid #000;padding:3px 0;">Grade &amp; Section: ${escapeHtml(state.currentExam.section || "")}</div>
+                <div style="padding-top:3px;">Date: _____________________ &nbsp;&nbsp; Score: ________</div>
+                <div style="margin-top:4px;padding:4px;border:1px solid #000;font-size:9.5px;font-weight:600;line-height:1.25;">
+                  <strong>Instructions:</strong> ${escapeHtml(state.currentExam.instructions || "Shade the circle corresponding to the best answer completely.")}
+                </div>
+              </div>
+              <div style="border-left:1.5px solid #000;padding-left:7px;">
+                <div style="font-size:10px;font-weight:900;text-align:center;margin-bottom:2px;">ROLL NUMBER (${rollDigits} DIGITS)</div>
+                <div style="display:flex;justify-content:center;gap:4px;">
+                  ${rollColsHtml}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- BUBBLE ANSWER GRID (LEFT-ALIGNED ADJACENT CHOICES) -->
+          <div style="flex:1;display:grid;grid-template-columns:1fr 1fr;gap:14px;border:1.8px solid #000;padding:6px 10px;align-content:start;">
+            <div style="display:flex;flex-direction:column;justify-content:space-between;">
+              ${renderColumnHtml(leftItems)}
+            </div>
+            <div style="display:flex;flex-direction:column;justify-content:space-between;border-left:1px dashed #64748b;padding-left:10px;">
+              ${renderColumnHtml(rightItems)}
+            </div>
+          </div>
+
+          <!-- BOTTOM FIDUCIAL CORNERS -->
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:4px;">
+            <div class="fiducial-corner"></div>
+            <div style="font-size:9px;font-weight:700;">MarkBook A4 OMR Sheet · Keep corner squares unobstructed</div>
+            <div class="fiducial-corner"></div>
+          </div>
+        </div>
+      `;
+    }
+
+    function exportOmrSheetHtml() {
+      const sheet = document.getElementById("printableSheet");
+      if (!sheet) return;
+      const htmlDoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtml(state.currentExam.title || "OMR Sheet")}</title></head><body style="margin:0;padding:12px;">${sheet.innerHTML}</body></html>`;
+      const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.html`;
+      a.click();
+    }
+
+    function exportOmrSheetImage(format = "png") {
+      drawAnnotatedSheetToCanvas();
+      const canvas = document.getElementById("scanCanvas");
+      const mime = format === "jpeg" ? "image/jpeg" : "image/png";
+      const a = document.createElement("a");
+      a.href = canvas.toDataURL(mime, 0.95);
+      a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.${format}`;
+      a.click();
+    }
+
+    // =========================================================================
+    // SCANNER CONTEXT & ROLL MATCHING
+    // =========================================================================
+    function renderScannerContext() {
+      const titleEl = document.getElementById("scannerHeaderExamTitle");
+      const secEl = document.getElementById("scannerHeaderSectionName");
+      const rollHdr = document.getElementById("scannerRollHeaderLabel");
+      const rollInpLbl = document.getElementById("scanRollInputLabel");
+      const rollInp = document.getElementById("scanRollInput");
+      const stuSel = document.getElementById("scanStudentSelect");
+
+      const digits = getExamRollDigits();
+      const sec = state.currentExam.section || state.activeSection || "";
+      if (titleEl) titleEl.textContent = state.currentExam.title || "Untitled Exam";
+      if (secEl) secEl.textContent = sec ? sec.toUpperCase() : "NO SECTION";
+      if (rollHdr) rollHdr.textContent = `Detected Learner & ${digits}-Digit Roll`;
+      if (rollInpLbl) rollInpLbl.textContent = `Detected Roll No. (${digits} digits)`;
+      if (rollInp) rollInp.maxLength = digits;
+
+      if (stuSel) {
+        const roster = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
+        stuSel.innerHTML = `<option value="">-- Select or Auto-Match --</option>` +
+          roster.map(st => `<option value="${escapeHtml(st.roll)}">${escapeHtml(st.roll)} — ${escapeHtml(st.name)}</option>`).join("");
+        if (state.currentScanPreview.detectedRoll) {
+          stuSel.value = state.currentScanPreview.detectedRoll;
+        }
+      }
+    }
+
+    function onScanStudentSelectChange(rollVal) {
+      if (!rollVal) return;
+      const formatted = formatRollForExam(rollVal);
+      state.currentScanPreview.detectedRoll = formatted;
+      const rollInp = document.getElementById("scanRollInput");
+      if (rollInp) rollInp.value = formatted;
+    }
+
+    function onScanRollManualInput(val) {
+      const digits = sanitizeRollDigits(val, getExamRollDigits());
+      state.currentScanPreview.detectedRoll = digits;
+      const stuSel = document.getElementById("scanStudentSelect");
+      if (stuSel && digits) {
+        const sec = state.currentExam.section || state.activeSection || "";
+        const roster = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
+        const match = roster.find(s => formatRollForExam(s.roll) === formatRollForExam(digits));
+        stuSel.value = match ? match.roll : "";
+      }
+    }
 
     // =========================================================================
     // AUTO-SCANNER (EVALBEE 4-CORNER TARGETS + HOMOGRAPHY WARP + VISUAL PREVIEW)
@@ -1748,8 +2555,15 @@
       }
 
       loadLocalWorkspace();
-      if (!isOfflineSession() && typeof window.startAccountCloudListeners === "function") {
-        window.startAccountCloudListeners(state.user.scope);
+      if (!isOfflineSession()) {
+        if (typeof window.syncAccountDirectory === "function") {
+          window.syncAccountDirectory(state.user);
+        }
+        if (typeof window.startAccountCloudListeners === "function") {
+          window.startAccountCloudListeners(state.user.scope);
+        }
+        // Also pull immediately from Google Apps Script if configured
+        pullFromGasBackend(state.user.scope);
       }
       startAutoSyncTimer();
       renderAll();
@@ -1858,24 +2672,59 @@
 
     window.applyRemoteAccountWorkspace = function (remote) {
       if (!remote || typeof remote !== "object") return;
+      let changed = false;
+
       if (Array.isArray(remote.sections)) {
+        const beforeCount = state.sections.length;
         const merged = new Set([...state.sections, ...remote.sections]);
         state.sections = Array.from(merged);
+        if (state.sections.length !== beforeCount) changed = true;
       }
+
       if (remote.rosters && typeof remote.rosters === "object") {
         Object.keys(remote.rosters).forEach(sec => {
-          if (!state.rosters[sec] || remote.rosters[sec].length >= state.rosters[sec].length) {
-            state.rosters[sec] = remote.rosters[sec];
+          const remoteList = Array.isArray(remote.rosters[sec]) ? remote.rosters[sec] : [];
+          const localList = Array.isArray(state.rosters[sec]) ? state.rosters[sec] : [];
+          if (remoteList.length > 0 && remoteList.length >= localList.length) {
+            state.rosters[sec] = remoteList;
+            changed = true;
           }
         });
       }
-      if (Array.isArray(remote.exams)) {
+
+      if (Array.isArray(remote.exams) && remote.exams.length > 0) {
         const examMap = new Map(state.exams.map(e => [e.id, e]));
         remote.exams.forEach(re => {
-          if (re && re.id) examMap.set(re.id, re);
+          if (!re || !re.id) return;
+          const localEx = examMap.get(re.id);
+          if (!localEx || String(re.updatedAt || "") >= String(localEx.updatedAt || "")) {
+            examMap.set(re.id, re);
+            changed = true;
+          }
         });
         state.exams = Array.from(examMap.values());
       }
+
+      if (!state.activeSection && state.sections.length > 0) {
+        state.activeSection = remote.activeSection && state.sections.includes(remote.activeSection)
+          ? remote.activeSection
+          : state.sections[0];
+      }
+
+      // If current builder exam is still an empty default draft and cloud has saved exams, load the latest synced exam
+      const isDefaultEmptyDraft = (!state.currentExam.title || state.currentExam.title === "Quarter Assessment") &&
+        Object.keys(state.currentExam.answerKey || {}).length === 0 &&
+        !state.exams.some(e => e.id === state.currentExam.id);
+
+      if (isDefaultEmptyDraft && state.exams.length > 0) {
+        loadExamIntoBuilder(state.exams[0].id, false);
+      } else if (state.currentExam && state.currentExam.id) {
+        const updatedActive = state.exams.find(e => e.id === state.currentExam.id);
+        if (updatedActive && String(updatedActive.updatedAt || "") > String(state.currentExam.updatedAt || "")) {
+          state.currentExam = JSON.parse(JSON.stringify(updatedActive));
+        }
+      }
+
       safeSetItem(getWorkspaceStorageKey(), JSON.stringify({
         sections: state.sections,
         rosters: state.rosters,
@@ -1883,14 +2732,28 @@
         scans: state.scans,
         activeSection: state.activeSection
       }));
-      renderAll();
+
+      const ind = document.getElementById("syncIndicator");
+      if (ind) ind.textContent = "Cloud Live";
+
+      if (changed) {
+        renderAll();
+      }
     };
 
     window.mergeCloudGradedSheets = function (cloudScans) {
       if (!Array.isArray(cloudScans) || !cloudScans.length) return;
       const map = new Map(state.scans.map(s => [s.id, s]));
       cloudScans.forEach(cs => {
-        if (cs && cs.id) map.set(cs.id, cs);
+        if (!cs || !cs.id) return;
+        const existing = map.get(cs.id);
+        if (!existing || String(cs.timestamp || "") >= String(existing.timestamp || "")) {
+          map.set(cs.id, {
+            ...existing,
+            ...cs,
+            annotatedImage: cs.annotatedImage || (existing && existing.annotatedImage) || ""
+          });
+        }
       });
       state.scans = Array.from(map.values());
       safeSetItem(getWorkspaceStorageKey(), JSON.stringify({
@@ -1904,17 +2767,47 @@
       renderExamDetailsHub();
     };
 
+    async function pullFromGasBackend(scope) {
+      if (!scope || GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR")) return;
+      try {
+        const url = `${GAS_WEB_APP_URL}?action=get_workspace&scope=${encodeURIComponent(scope)}`;
+        const resp = await fetch(url);
+        const data = await resp.json();
+        if (data && data.ok) {
+          window.applyRemoteAccountWorkspace(data);
+          if (Array.isArray(data.scans)) window.mergeCloudGradedSheets(data.scans);
+        }
+      } catch (e) {}
+    }
+
     function startAutoSyncTimer() {
       if (state.syncTimer) clearInterval(state.syncTimer);
       state.syncTimer = setInterval(() => {
         performFullCloudSync(false);
-      }, 20000);
+      }, 15000);
     }
 
     async function performFullCloudSync(manual = false) {
-      saveLocalWorkspace();
       const ind = document.getElementById("syncIndicator");
-      if (ind) ind.textContent = "Synced";
+      if (ind) ind.textContent = "Syncing...";
+
+      if (!isOfflineSession() && state.user) {
+        // 1. Pull latest changes from other devices first so we never overwrite newer exams/scans
+        if (typeof window.pullWorkspaceFromCloudNow === "function") {
+          await window.pullWorkspaceFromCloudNow(state.user.scope);
+        }
+        // 2. Push merged local state back to cloud
+        saveLocalWorkspace();
+        if (typeof window.saveScanRecordToCloud === "function") {
+          for (const sc of state.scans) {
+            await window.saveScanRecordToCloud(sc, state.user.scope);
+          }
+        }
+      } else {
+        saveLocalWorkspace();
+      }
+
+      if (ind) ind.textContent = window.__mbCloud && window.__mbCloud.ready ? "Cloud Live" : "Local Saved";
 
       if (!isOfflineSession() && state.user && !GAS_WEB_APP_URL.includes("REPLACE_WITH_YOUR")) {
         try {
@@ -1939,760 +2832,10 @@
       }
 
       if (manual) {
-        showToast("Workspace & graded sheets synchronized across devices.");
-      }
-    }
-
-    // =========================================================================
-    // DEVICE VIEW MODE & NAVIGATION TABS
-    // =========================================================================
-    function detectDevicePlatform() {
-      const ua = navigator.userAgent || "";
-      if (/iPad|iPhone|iPod/.test(ua)) return "ios";
-      if (/Android/i.test(ua)) return "android";
-      return "windows";
-    }
-
-    function setDeviceViewMode(mode) {
-      state.deviceViewMode = mode || "auto";
-      const resolved = state.deviceViewMode === "auto" ? detectDevicePlatform() : state.deviceViewMode;
-      document.body.classList.remove("view-windows", "view-android", "view-ios", "android-portrait", "android-tablet");
-      document.body.classList.add("view-" + resolved);
-      if (resolved === "android" && window.innerHeight > window.innerWidth) {
-        document.body.classList.add("android-portrait");
-        if (window.innerWidth >= 600) document.body.classList.add("android-tablet");
-      }
-      const badge = document.getElementById("deviceBadge");
-      if (badge) {
-        badge.textContent = state.deviceViewMode === "auto"
-          ? `Auto (${resolved.toUpperCase()})`
-          : resolved.toUpperCase();
-      }
-      updateOmrPreviewScale();
-    }
-
-    function switchTab(tabId) {
-      state.activeTab = tabId;
-      document.querySelectorAll(".tab-panel").forEach(panel => {
-        panel.classList.toggle("hidden", panel.id !== "tab-" + tabId);
-      });
-      document.querySelectorAll(".tab-btn").forEach(btn => {
-        const active = btn.dataset.tab === tabId;
-        btn.className = active
-          ? "tab-btn px-3 py-2 rounded-lg text-xs font-bold bg-blue-900 text-white shadow-sm"
-          : "tab-btn px-3 py-2 rounded-lg text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200";
-      });
-
-      if (tabId !== "scan" && state.cameraStream) {
-        stopCameraFeed();
-      }
-      if (tabId === "exams") renderSavedExams();
-      if (tabId === "details") renderExamDetailsHub();
-      if (tabId === "roster") renderRosterTable();
-      if (tabId === "builder") renderBuilder();
-      if (tabId === "omr") {
-        renderPrintableSheet();
-        updateOmrPreviewScale();
-      }
-      if (tabId === "scan") renderScannerContext();
-      if (tabId === "scores") renderScoresTable();
-      if (tabId === "analysis") renderItemAnalysis();
-    }
-
-    function openCurrentExamDetails() {
-      switchTab("details");
-    }
-
-    // =========================================================================
-    // SECTIONS & ROSTER MANAGEMENT
-    // =========================================================================
-    function syncSectionDropdowns() {
-      const ids = ["activeSectionSelect", "rosterSectionSelect", "examSectionSelect", "examFilterSectionSelect"];
-      ids.forEach(id => {
-        const sel = document.getElementById(id);
-        if (!sel) return;
-        const prev = sel.value;
-        const firstOpt = id === "examFilterSectionSelect" ? '<option value="">All classes</option>' : '<option value="">-- Select Section --</option>';
-        sel.innerHTML = firstOpt + state.sections.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
-        if (id === "activeSectionSelect" || id === "rosterSectionSelect") {
-          sel.value = state.activeSection || "";
-        } else if (id === "examSectionSelect") {
-          sel.value = state.currentExam.section || state.activeSection || "";
-        } else if (state.sections.includes(prev)) {
-          sel.value = prev;
-        }
-      });
-    }
-
-    function addNewSection() {
-      const input = document.getElementById("newSectionInput");
-      const name = String(input.value || "").trim();
-      if (!name) {
-        showToast("Enter a section name first.");
-        return;
-      }
-      if (!state.sections.includes(name)) {
-        state.sections.push(name);
-      }
-      if (!state.rosters[name]) {
-        state.rosters[name] = [];
-      }
-      state.activeSection = name;
-      if (!state.currentExam.section) state.currentExam.section = name;
-      input.value = "";
-      saveLocalWorkspace();
-      renderAll();
-      showToast(`Section "${name}" added.`);
-    }
-
-    function onActiveSectionChange(sec) {
-      state.activeSection = sec;
-      if (sec) state.currentExam.section = sec;
-      saveLocalWorkspace();
-      renderAll();
-    }
-
-    function onRosterSectionChange(sec) {
-      state.activeSection = sec;
-      saveLocalWorkspace();
-      renderRosterTable();
-      syncSectionDropdowns();
-    }
-
-    function promptDeleteActiveSection() {
-      promptDeleteSection(state.activeSection);
-    }
-
-    function promptDeleteSection(sec) {
-      if (!sec) {
-        showToast("Select a section to delete first.");
-        return;
-      }
-      state.pendingDeleteSection = sec;
-      const bar = document.getElementById("deleteSectionConfirmBar");
-      const txt = document.getElementById("deleteSectionConfirmText");
-      if (txt) txt.textContent = `Delete section "${sec}" and all learners in its roster?`;
-      if (bar) bar.classList.remove("hidden");
-    }
-
-    function cancelDeleteSection() {
-      state.pendingDeleteSection = "";
-      const bar = document.getElementById("deleteSectionConfirmBar");
-      if (bar) bar.classList.add("hidden");
-    }
-
-    function confirmDeleteSection() {
-      const sec = state.pendingDeleteSection;
-      cancelDeleteSection();
-      if (!sec) return;
-      state.sections = state.sections.filter(s => s !== sec);
-      delete state.rosters[sec];
-      if (state.activeSection === sec) {
-        state.activeSection = state.sections[0] || "";
-      }
-      saveLocalWorkspace();
-      renderAll();
-      showToast(`Deleted section "${sec}".`);
-    }
-
-    function addStudentToRoster() {
-      const sec = document.getElementById("rosterSectionSelect").value || state.activeSection;
-      if (!sec) {
-        showToast("Create or select a section first.");
-        return;
-      }
-      const nameInput = document.getElementById("studentNameInput");
-      const rollInput = document.getElementById("studentRollInput");
-      const name = String(nameInput.value || "").trim();
-      if (!name) {
-        showToast("Enter the learner's full name.");
-        return;
-      }
-      const list = state.rosters[sec] || [];
-      let roll = sanitizeRollDigits(rollInput.value, 8);
-      if (!roll) {
-        roll = String(list.length + 1).padStart(getExamRollDigits(), "0");
-      }
-      list.push({ roll, name });
-      state.rosters[sec] = list;
-      nameInput.value = "";
-      rollInput.value = "";
-      saveLocalWorkspace();
-      renderRosterTable();
-      showToast(`Added ${name} (Roll ${roll}).`);
-    }
-
-    function importBulkRoster() {
-      const sec = document.getElementById("rosterSectionSelect").value || state.activeSection;
-      if (!sec) {
-        showToast("Create or select a section first.");
-        return;
-      }
-      const ta = document.getElementById("bulkRosterTextarea");
-      const lines = String(ta.value || "").split(/\r?\n/).map(l => l.trim()).filter(Boolean);
-      if (!lines.length) {
-        showToast("Paste at least one learner line to import.");
-        return;
-      }
-      const list = state.rosters[sec] || [];
-      const digits = getExamRollDigits();
-      lines.forEach(line => {
-        const m = line.match(/^(\d{1,8})[\s,;\t-]+(.+)$/);
-        if (m) {
-          list.push({ roll: m[1].padStart(digits, "0"), name: m[2].trim() });
+        if (!window.__mbCloud || !window.__mbCloud.ready) {
+          showToast("Saved locally. Note: Connect Google Apps Script URL or cloud backend to sync across separate devices.");
         } else {
-          list.push({ roll: String(list.length + 1).padStart(digits, "0"), name: line });
-        }
-      });
-      state.rosters[sec] = list;
-      ta.value = "";
-      saveLocalWorkspace();
-      renderRosterTable();
-      showToast(`Imported ${lines.length} learners into ${sec}.`);
-    }
-
-    function removeStudentFromRoster(idx) {
-      const sec = document.getElementById("rosterSectionSelect").value || state.activeSection;
-      if (!sec || !state.rosters[sec]) return;
-      state.rosters[sec].splice(idx, 1);
-      saveLocalWorkspace();
-      renderRosterTable();
-    }
-
-    function renderRosterTable() {
-      const sec = document.getElementById("rosterSectionSelect")?.value || state.activeSection;
-      const list = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
-      const countEl = document.getElementById("rosterCountLabel");
-      const tbody = document.getElementById("rosterTableBody");
-      if (countEl) countEl.textContent = String(list.length);
-      if (!tbody) return;
-      if (!list.length) {
-        tbody.innerHTML = `<tr><td colspan="3" class="py-6 text-center text-slate-400">No learners in this section yet.</td></tr>`;
-        return;
-      }
-      tbody.innerHTML = list.map((st, idx) => `
-        <tr class="hover:bg-slate-50">
-          <td class="py-2 px-3 font-mono font-bold text-blue-950">${escapeHtml(st.roll)}</td>
-          <td class="py-2 px-3 font-semibold text-slate-800">${escapeHtml(st.name)}</td>
-          <td class="py-2 px-3 text-right">
-            <button type="button" onclick="removeStudentFromRoster(${idx})" class="text-rose-600 hover:underline font-bold">Remove</button>
-          </td>
-        </tr>
-      `).join("");
-    }
-
-    // =========================================================================
-    // MULTI-PART EXAM BUILDER, TOTAL ITEMS & ANSWER KEY
-    // =========================================================================
-    function resetDraftExam() {
-      state.currentExam = {
-        id: "exam_" + Date.now(),
-        title: "Quarter Assessment",
-        section: state.activeSection || "",
-        instructions: "INSTRUCTIONS: Use dark pencil or black/blue pen. Shade the circle completely. Erase cleanly to change an answer.",
-        rollDigits: 5,
-        totalItemsTarget: 30,
-        parts: [
-          { id: "part_1", title: "Part I. Multiple Choice", type: "mcq", choicesCount: 4, itemCount: 30 }
-        ],
-        answerKey: {}
-      };
-    }
-
-    function createNewExamDraft() {
-      resetDraftExam();
-      renderBuilder();
-      switchTab("builder");
-    }
-
-    function loadExamIntoBuilder(examId, navigate = true) {
-      const found = state.exams.find(e => e.id === examId);
-      if (!found) return;
-      state.currentExam = JSON.parse(JSON.stringify(found));
-      if (typeof state.currentExam.instructions !== "string") {
-        state.currentExam.instructions = "INSTRUCTIONS: Use dark pencil or black/blue pen. Shade the circle completely. Erase cleanly to change an answer.";
-      }
-      if (!state.currentExam.rollDigits) state.currentExam.rollDigits = 5;
-      if (!state.currentExam.totalItemsTarget) {
-        state.currentExam.totalItemsTarget = state.currentExam.parts.reduce((s, p) => s + (Number(p.itemCount) || 0), 0) || 30;
-      }
-      if (state.currentExam.section) {
-        state.activeSection = state.currentExam.section;
-      }
-      renderAll();
-      if (navigate) switchTab("details");
-    }
-
-    function expandExamItems() {
-      const parts = Array.isArray(state.currentExam.parts) ? state.currentExam.parts : [];
-      const list = [];
-      let num = 1;
-      parts.forEach(part => {
-        const count = Math.max(0, Number(part.itemCount) || 0);
-        const type = part.type || "mcq";
-        const choicesCount = type === "tf" ? 2 : Math.max(2, Math.min(8, Number(part.choicesCount) || 4));
-        const options = type === "tf"
-          ? ["T", "F"]
-          : "ABCDEFGH".slice(0, choicesCount).split("");
-        for (let i = 0; i < count; i++) {
-          list.push({
-            num: num++,
-            partId: part.id,
-            partTitle: part.title || "Part",
-            type,
-            options
-          });
-        }
-      });
-      return list;
-    }
-
-    function onExamMetaChange() {
-      state.currentExam.title = String(document.getElementById("examTitleInput").value || "").trim();
-      state.currentExam.section = document.getElementById("examSectionSelect").value || "";
-      const instEl = document.getElementById("examInstructionsInput");
-      if (instEl) state.currentExam.instructions = String(instEl.value || "");
-      if (state.currentExam.section) state.activeSection = state.currentExam.section;
-      updateActiveExamBadge();
-      renderPrintableSheet();
-    }
-
-    function onRollDigitsChange(val) {
-      const d = Math.max(2, Math.min(8, Number(val) || 5));
-      state.currentExam.rollDigits = d;
-      renderPrintableSheet();
-      renderScannerContext();
-      renderExamDetailsHub();
-    }
-
-    function onTotalExamItemsChange(val) {
-      const target = Math.max(1, Math.min(100, Number(val) || 30));
-      state.currentExam.totalItemsTarget = target;
-      if (!Array.isArray(state.currentExam.parts) || !state.currentExam.parts.length) {
-        state.currentExam.parts = [
-          { id: "part_" + Date.now(), title: "Part I. Multiple Choice", type: "mcq", choicesCount: 4, itemCount: target }
-        ];
-      } else {
-        let running = 0;
-        state.currentExam.parts.forEach((p, idx) => {
-          const remaining = Math.max(0, target - running);
-          if (idx === state.currentExam.parts.length - 1) {
-            p.itemCount = remaining;
-          } else {
-            p.itemCount = Math.min(Number(p.itemCount) || 0, remaining);
-            running += p.itemCount;
-          }
-        });
-      }
-      renderBuilder();
-      renderPrintableSheet();
-      updateActiveExamBadge();
-    }
-
-    function addExamPart() {
-      const target = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 30));
-      const used = (state.currentExam.parts || []).reduce((s, p) => s + (Number(p.itemCount) || 0), 0);
-      const remaining = Math.max(0, target - used);
-      const idx = (state.currentExam.parts || []).length + 1;
-      state.currentExam.parts.push({
-        id: "part_" + Date.now() + "_" + idx,
-        title: `Part ${idx}. Multiple Choice`,
-        type: "mcq",
-        choicesCount: 4,
-        itemCount: remaining
-      });
-      renderBuilder();
-      renderPrintableSheet();
-      updateActiveExamBadge();
-    }
-
-    function updateExamPart(idx, field, value) {
-      const part = state.currentExam.parts && state.currentExam.parts[idx];
-      if (!part) return;
-      if (field === "itemCount") {
-        part.itemCount = Math.max(0, Math.min(100, Number(value) || 0));
-      } else if (field === "choicesCount") {
-        part.choicesCount = Math.max(2, Math.min(8, Number(value) || 4));
-      } else if (field === "type") {
-        part.type = value;
-        if (value === "tf") part.choicesCount = 2;
-        else if (part.choicesCount < 3) part.choicesCount = 4;
-      } else {
-        part[field] = value;
-      }
-      renderBuilder();
-      renderPrintableSheet();
-      updateActiveExamBadge();
-    }
-
-    function removeExamPart(idx) {
-      if (!state.currentExam.parts || state.currentExam.parts.length <= 1) {
-        showToast("An exam must have at least one part.");
-        return;
-      }
-      state.currentExam.parts.splice(idx, 1);
-      renderBuilder();
-      renderPrintableSheet();
-      updateActiveExamBadge();
-    }
-
-    function setAnswerKeyItem(itemNum, opt) {
-      const k = String(itemNum);
-      if (state.currentExam.answerKey[k] === opt) {
-        delete state.currentExam.answerKey[k];
-      } else {
-        state.currentExam.answerKey[k] = opt;
-      }
-      renderBuilder();
-      renderExamDetailsHub();
-    }
-
-    function resetAnswerKey() {
-      state.currentExam.answerKey = {};
-      renderBuilder();
-      renderExamDetailsHub();
-      showToast("Answer key cleared.");
-    }
-
-    function saveCurrentExam() {
-      const title = String(document.getElementById("examTitleInput")?.value || state.currentExam.title || "").trim();
-      if (!title) {
-        showToast("Enter an Exam / Quiz Title first.");
-        return;
-      }
-      state.currentExam.title = title;
-      state.currentExam.section = document.getElementById("examSectionSelect")?.value || state.activeSection || "";
-      const instEl = document.getElementById("examInstructionsInput");
-      if (instEl) state.currentExam.instructions = String(instEl.value || "");
-      state.currentExam.updatedAt = new Date().toISOString();
-
-      if (!state.currentExam.id) {
-        state.currentExam.id = "exam_" + Date.now();
-      }
-
-      const copy = JSON.parse(JSON.stringify(state.currentExam));
-      const idx = state.exams.findIndex(e => e.id === copy.id);
-      if (idx >= 0) {
-        state.exams[idx] = copy;
-      } else {
-        state.exams.unshift(copy);
-      }
-
-      saveLocalWorkspace();
-      renderAll();
-      showToast(`Saved exam "${copy.title}" & answer key.`);
-    }
-
-    function renderBuilder() {
-      const titleInput = document.getElementById("examTitleInput");
-      const secSelect = document.getElementById("examSectionSelect");
-      const rollSel = document.getElementById("rollDigitsSelect");
-      const totalInp = document.getElementById("totalExamItemsInput");
-      const totalSel = document.getElementById("totalExamItemsSelect");
-      const instInput = document.getElementById("examInstructionsInput");
-
-      if (titleInput) titleInput.value = state.currentExam.title || "";
-      if (secSelect) secSelect.value = state.currentExam.section || state.activeSection || "";
-      if (rollSel) rollSel.value = String(getExamRollDigits());
-      if (instInput) instInput.value = state.currentExam.instructions || "";
-
-      const targetTotal = Math.max(1, Math.min(100, Number(state.currentExam.totalItemsTarget) || 30));
-      if (totalInp) totalInp.value = String(targetTotal);
-      if (totalSel) {
-        totalSel.innerHTML = Array.from({ length: 100 }, (_, i) => {
-          const n = i + 1;
-          return `<option value="${n}" ${n === targetTotal ? "selected" : ""}>${n} item${n > 1 ? "s" : ""}</option>`;
-        }).join("");
-      }
-
-      const parts = Array.isArray(state.currentExam.parts) ? state.currentExam.parts : [];
-      const allocatedTotal = parts.reduce((s, p) => s + (Number(p.itemCount) || 0), 0);
-      const allocBadge = document.getElementById("allocatedExamItemsBadge");
-      if (allocBadge) {
-        allocBadge.textContent = `${allocatedTotal} / ${targetTotal}`;
-        allocBadge.className = allocatedTotal === targetTotal
-          ? "shrink-0 px-2.5 py-2 rounded-xl bg-emerald-100 text-emerald-800 text-xs font-extrabold"
-          : "shrink-0 px-2.5 py-2 rounded-xl bg-amber-100 text-amber-800 text-xs font-extrabold";
-      }
-
-      const partsContainer = document.getElementById("examPartsContainer");
-      if (partsContainer) {
-        partsContainer.innerHTML = parts.map((part, idx) => {
-          const otherAllocated = allocatedTotal - (Number(part.itemCount) || 0);
-          const maxForThisPart = Math.max(Number(part.itemCount) || 0, Math.max(0, targetTotal - otherAllocated));
-          const itemOpts = Array.from({ length: maxForThisPart + 1 }, (_, n) =>
-            `<option value="${n}" ${n === Number(part.itemCount) ? "selected" : ""}>${n} items</option>`
-          ).join("");
-
-          return `
-            <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-              <div class="sm:col-span-5">
-                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Section / Part Title</label>
-                <input type="text" value="${escapeHtml(part.title || "")}" oninput="updateExamPart(${idx}, 'title', this.value)"
-                  class="w-full px-2.5 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white outline-none" />
-              </div>
-              <div class="sm:col-span-3">
-                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Test Type</label>
-                <select onchange="updateExamPart(${idx}, 'type', this.value)"
-                  class="w-full px-2 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white outline-none">
-                  <option value="mcq" ${part.type === "mcq" ? "selected" : ""}>Multiple Choice</option>
-                  <option value="tf" ${part.type === "tf" ? "selected" : ""}>True or False</option>
-                  <option value="matching" ${part.type === "matching" ? "selected" : ""}>Matching Type</option>
-                </select>
-              </div>
-              <div class="sm:col-span-2">
-                <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Items</label>
-                <select onchange="updateExamPart(${idx}, 'itemCount', this.value)"
-                  class="w-full px-2 py-1.5 text-xs font-extrabold text-blue-950 border border-slate-300 rounded-lg bg-white outline-none">
-                  ${itemOpts}
-                </select>
-              </div>
-              <div class="sm:col-span-2 flex items-end justify-between gap-1">
-                <div class="flex-1">
-                  <label class="block text-[10px] font-bold text-slate-500 uppercase mb-0.5">Choices</label>
-                  <select onchange="updateExamPart(${idx}, 'choicesCount', this.value)" ${part.type === "tf" ? "disabled" : ""}
-                    class="w-full px-2 py-1.5 text-xs font-semibold border border-slate-300 rounded-lg bg-white outline-none disabled:opacity-50">
-                    ${[2, 3, 4, 5, 6].map(c => `<option value="${c}" ${Number(part.choicesCount) === c ? "selected" : ""}>${c}</option>`).join("")}
-                  </select>
-                </div>
-                <button type="button" onclick="removeExamPart(${idx})" title="Remove Part"
-                  class="px-2 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-700 text-xs font-extrabold">
-                  ✕
-                </button>
-              </div>
-            </div>
-          `;
-        }).join("");
-      }
-
-      const items = expandExamItems();
-      const keyedCount = items.filter(it => Boolean(state.currentExam.answerKey[String(it.num)])).length;
-      const counterEl = document.getElementById("keyProgressCounter");
-      if (counterEl) counterEl.textContent = `${keyedCount} / ${items.length}`;
-
-      const keyGrid = document.getElementById("answerKeyGrid");
-      if (keyGrid) {
-        keyGrid.innerHTML = items.map(it => {
-          const selected = state.currentExam.answerKey[String(it.num)] || "";
-          return `
-            <div class="px-4 py-2.5 flex items-center justify-start gap-3 hover:bg-slate-50">
-              <div class="flex items-center gap-2 shrink-0">
-                <span class="w-7 text-right text-xs font-black text-slate-800">${it.num}.</span>
-                <div class="flex items-center gap-1.5">
-                  ${it.options.map(opt => {
-                    const active = selected === opt;
-                    return `
-                      <button type="button" onclick="setAnswerKeyItem(${it.num}, '${opt}')"
-                        class="w-8 h-8 rounded-full border-2 text-xs font-black transition ${active ? "bg-blue-900 border-blue-900 text-amber-300 shadow-sm" : "bg-white border-slate-300 text-slate-700 hover:border-blue-600"}">
-                        ${opt}
-                      </button>
-                    `;
-                  }).join("")}
-                </div>
-              </div>
-              <span class="text-[11px] text-slate-400 truncate">${escapeHtml(it.partTitle)}</span>
-            </div>
-          `;
-        }).join("");
-      }
-    }
-
-    // =========================================================================
-    // SINGLE-PAGE A4 OMR SHEET GENERATOR & EXPORTS
-    // =========================================================================
-    function renderPrintableSheet() {
-      const sheet = document.getElementById("printableSheet");
-      if (!sheet) return;
-      const items = expandExamItems();
-      const rollDigits = getExamRollDigits();
-      const half = Math.ceil(items.length / 2);
-      const leftItems = items.slice(0, half);
-      const rightItems = items.slice(half);
-      const bubbleSize = items.length > 70 ? 15 : (items.length > 50 ? 17 : 20);
-      const fontSize = items.length > 70 ? 9 : 11;
-      const customInst = String(state.currentExam.instructions || "").trim() ||
-        "INSTRUCTIONS: Use dark pencil or black/blue pen. Shade the circle completely. Erase cleanly to change an answer.";
-
-      const renderItemRows = (list) => list.map(it => `
-        <div style="display:flex; align-items:center; justify-content:flex-start; gap:8px; padding:1.5px 4px;">
-          <span style="width:24px; text-align:right; font-weight:800; font-size:${fontSize}px; flex-shrink:0;">${it.num}.</span>
-          <div style="display:flex; align-items:center; justify-content:flex-start; gap:6px;">
-            ${it.options.map(opt => `
-              <span class="omr-bubble" style="width:${bubbleSize}px; height:${bubbleSize}px; font-size:${fontSize - 1}px;">${opt}</span>
-            `).join("")}
-          </div>
-        </div>
-      `).join("");
-
-      sheet.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:flex-start;">
-          <div class="fiducial-corner"></div>
-          <div style="text-align:center; flex:1; padding:0 8px;">
-            <div style="font-size:15px; font-weight:900; letter-spacing:0.5px; text-transform:uppercase;">${escapeHtml(state.currentExam.title || "EXAMINATION ANSWER SHEET")}</div>
-            <div style="font-size:11px; font-weight:700; margin-top:2px;">Section: ${escapeHtml(state.currentExam.section || "________________")} &nbsp;|&nbsp; Total Items: ${items.length}</div>
-          </div>
-          <div class="fiducial-corner"></div>
-        </div>
-
-        <div style="display:flex; gap:10px; align-items:stretch; border:1.5px solid #000; padding:6px; margin-top:4px;">
-          <div style="border-right:1.5px solid #000; padding-right:8px;">
-            <div style="font-size:10px; font-weight:900; text-align:center; margin-bottom:3px;">ROLL NUMBER (${rollDigits} DIGITS)</div>
-            <div style="display:grid; grid-template-columns:repeat(${rollDigits}, 1fr); gap:4px; margin-bottom:4px;">
-              ${Array.from({ length: rollDigits }, () => `<div style="height:18px; border:1.5px solid #000;"></div>`).join("")}
-            </div>
-            <div style="display:grid; grid-template-columns:repeat(${rollDigits}, 1fr); gap:4px;">
-              ${Array.from({ length: rollDigits }, () => `
-                <div style="display:flex; flex-direction:column; align-items:center; gap:2px;">
-                  ${Array.from({ length: 10 }, (_, d) => `<span class="omr-bubble" style="width:14px; height:14px; font-size:8px;">${d}</span>`).join("")}
-                </div>
-              `).join("")}
-            </div>
-          </div>
-
-          <div style="flex:1; display:flex; flex-direction:column; justify-content:space-between; font-size:11px; font-weight:700;">
-            <div>Name: _________________________________________________</div>
-            <div>Date: _______________________ &nbsp;&nbsp; Score: ____________</div>
-            <div style="font-size:9px; border:1px solid #000; padding:4px; background:#f8fafc; white-space:pre-line;">
-              ${escapeHtml(customInst)}
-            </div>
-          </div>
-        </div>
-
-        <div style="flex:1; display:grid; grid-template-columns:1fr 1fr; gap:12px; border:1.5px solid #000; padding:6px; margin-top:4px; overflow:hidden;">
-          <div style="border-right:1px dashed #64748b; padding-right:6px; display:flex; flex-direction:column; justify-content:space-around; align-items:flex-start;">
-            ${renderItemRows(leftItems)}
-          </div>
-          <div style="padding-left:2px; display:flex; flex-direction:column; justify-content:space-around; align-items:flex-start;">
-            ${renderItemRows(rightItems)}
-          </div>
-        </div>
-
-        <div style="display:flex; justify-content:space-between; align-items:flex-end; margin-top:4px;">
-          <div class="fiducial-corner"></div>
-          <div style="font-size:9px; font-weight:700;">MarkBook A4 OMR Form · ${rollDigits}-Digit ID · ${items.length} Items</div>
-          <div class="fiducial-corner"></div>
-        </div>
-      `;
-    }
-
-    function updateOmrPreviewScale() {
-      const vp = document.getElementById("omrPreviewViewport");
-      if (!vp) return;
-      const avail = Math.max(280, vp.clientWidth - 24);
-      const a4Px = 794;
-      const scale = Math.min(1, avail / a4Px);
-      document.documentElement.style.setProperty("--omr-scale", String(scale));
-    }
-
-    function exportOmrSheetHtml() {
-      renderPrintableSheet();
-      const sheetHtml = document.getElementById("printableSheet").outerHTML;
-      const docHtml = `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${escapeHtml(state.currentExam.title || "OMR Sheet")}</title><style>body{margin:0;display:flex;justify-content:center;background:#fff;font-family:sans-serif;}.a4-sheet{width:210mm;height:297mm;padding:6mm 7mm;box-sizing:border-box;display:flex;flex-direction:column;justify-content:space-between;}.fiducial-corner{width:5mm;height:5mm;background:#000;}.omr-bubble{display:inline-flex;align-items:center;justify-content:center;border:1.8px solid #000;border-radius:9999px;font-weight:800;}</style></head><body>${sheetHtml}</body></html>`;
-      const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
-      const a = document.createElement("a");
-      a.href = URL.createObjectURL(blob);
-      a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.html`;
-      a.click();
-    }
-
-    function exportOmrSheetImage(format = "png") {
-      renderPrintableSheet();
-      const canvas = document.createElement("canvas");
-      canvas.width = 794;
-      canvas.height = 1122;
-      const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-
-      ctx.fillStyle = "#000000";
-      ctx.fillRect(22, 22, 20, 20);
-      ctx.fillRect(752, 22, 20, 20);
-      ctx.fillRect(22, 1080, 20, 20);
-      ctx.fillRect(752, 1080, 20, 20);
-
-      ctx.font = "bold 18px sans-serif";
-      ctx.textAlign = "center";
-      ctx.fillText((state.currentExam.title || "EXAMINATION ANSWER SHEET").toUpperCase(), 397, 42);
-
-      const items = expandExamItems();
-      const half = Math.ceil(items.length / 2);
-      const gridTop = 345;
-      const rowH = 700 / Math.max(15, half);
-      ctx.font = "bold 11px sans-serif";
-      items.forEach((it, idx) => {
-        const right = idx >= half;
-        const rIdx = right ? idx - half : idx;
-        const x0 = right ? 420 : 56;
-        const y = gridTop + rIdx * rowH;
-        ctx.textAlign = "left";
-        ctx.fillText(`${it.num}.`, x0, y + 4);
-        it.options.forEach((opt, oIdx) => {
-          const cx = x0 + 38 + oIdx * 34;
-          ctx.beginPath();
-          ctx.arc(cx, y, 10, 0, Math.PI * 2);
-          ctx.strokeStyle = "#000000";
-          ctx.lineWidth = 1.6;
-          ctx.stroke();
-          ctx.textAlign = "center";
-          ctx.fillText(opt, cx, y + 4);
-        });
-      });
-
-      const mime = format === "jpeg" ? "image/jpeg" : "image/png";
-      const a = document.createElement("a");
-      a.href = canvas.toDataURL(mime, 0.95);
-      a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.${format}`;
-      a.click();
-    }
-
-    // =========================================================================
-    // SCANNER CONTEXT, VISUAL PREVIEW, ANNOTATED IMAGE CAPTURE & SCORING
-    // =========================================================================
-    function renderScannerContext() {
-      const titleEl = document.getElementById("scannerHeaderExamTitle");
-      const secEl = document.getElementById("scannerHeaderSectionName");
-      const digits = getExamRollDigits();
-      if (titleEl) titleEl.textContent = state.currentExam.title || "Untitled Exam";
-      if (secEl) secEl.textContent = state.currentExam.section || state.activeSection || "NO SECTION";
-
-      const rollHeader = document.getElementById("scannerRollHeaderLabel");
-      const rollLabel = document.getElementById("scanRollInputLabel");
-      const rollInp = document.getElementById("scanRollInput");
-      if (rollHeader) rollHeader.textContent = `Detected Learner & ${digits}-Digit Roll`;
-      if (rollLabel) rollLabel.textContent = `Detected Roll No. (${digits} digits)`;
-      if (rollInp) rollInp.maxLength = digits;
-
-      const sec = state.currentExam.section || state.activeSection || "";
-      const students = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
-      const stuSel = document.getElementById("scanStudentSelect");
-      if (stuSel) {
-        stuSel.innerHTML = `<option value="">-- Select or Auto-Match --</option>` +
-          students.map(s => `<option value="${escapeHtml(s.roll)}">${escapeHtml(s.roll)} — ${escapeHtml(s.name)}</option>`).join("");
-        if (state.currentScanPreview.detectedRoll) {
-          stuSel.value = formatRollForExam(state.currentScanPreview.detectedRoll);
-        }
-      }
-
-      renderScannedSheetVisualPreview();
-    }
-
-    function onScanStudentSelectChange(roll) {
-      state.currentScanPreview.detectedRoll = roll;
-      const inp = document.getElementById("scanRollInput");
-      if (inp) inp.value = roll;
-    }
-
-    function onScanRollManualInput(val) {
-      const clean = sanitizeRollDigits(val, getExamRollDigits());
-      state.currentScanPreview.detectedRoll = clean;
-      const sel = document.getElementById("scanStudentSelect");
-      if (sel && clean) {
-        const padded = formatRollForExam(clean);
-        for (let i = 0; i < sel.options.length; i++) {
-          if (formatRollForExam(sel.options[i].value) === padded) {
-            sel.value = sel.options[i].value;
-            break;
-          }
+          showToast("Workspace, exams & graded sheets synchronized across your devices.");
         }
       }
     }
