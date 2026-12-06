@@ -997,6 +997,29 @@
               <span id="previewPctBadge" class="px-2.5 py-1 rounded-lg bg-blue-950 text-amber-300 text-xs font-black">0%</span>
             </div>
 
+            <!-- Inline Sheet Layout Mismatch Warning Banner (Blocks scanning when sheet layout does not match active exam) -->
+            <div id="sheetMismatchBanner" class="hidden rounded-xl bg-rose-50 border border-rose-300 p-3 space-y-1.5 text-xs">
+              <div class="font-extrabold text-rose-900 flex items-center justify-between gap-2">
+                <span>OMR Sheet Layout Mismatch — Scan Blocked</span>
+                <button type="button" onclick="dismissSheetMismatchBanner()" class="text-[11px] font-bold text-rose-700 underline">Dismiss</button>
+              </div>
+              <p id="sheetMismatchMessage" class="text-rose-800 leading-relaxed"></p>
+            </div>
+
+            <!-- Inline Duplicate Roll Number Overwrite / Cancel & Retake Warning Popup -->
+            <div id="duplicateRollConfirmBox" class="hidden rounded-xl bg-amber-50 border-2 border-amber-400 p-3.5 space-y-2.5 text-xs shadow-sm">
+              <div class="font-extrabold text-amber-950">Existing Score Detected for This Roll Number</div>
+              <p id="duplicateRollMessage" class="text-amber-900 leading-relaxed"></p>
+              <div class="flex flex-wrap items-center gap-2 pt-0.5">
+                <button type="button" onclick="confirmOverwriteDuplicateScan()" class="flex-1 py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold">
+                  Overwrite Existing Data
+                </button>
+                <button type="button" onclick="cancelAndRetakeDuplicateScan()" class="flex-1 py-2 px-3 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-extrabold">
+                  Cancel &amp; Retake
+                </button>
+              </div>
+            </div>
+
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
               <div>
                 <label id="scanRollInputLabel" class="block font-bold text-slate-700 mb-1">Detected Roll No.</label>
@@ -1203,6 +1226,7 @@
       },
       pendingDeleteSection: "",
       pendingDeleteExamId: "",
+      pendingOverwriteScanRecord: null,
       expandedScanId: "",
       lastSyncedAt: "",
       gasConnected: false,
@@ -2713,6 +2737,51 @@
       };
     }
 
+    function getSheetLayoutSignature(exam = state.currentExam) {
+      normalizeExamParts(exam);
+      const items = expandExamItems(exam);
+      const rollDigits = Number(exam && exam.rollDigits) || 5;
+      const partCounts = Array.isArray(exam && exam.parts)
+        ? exam.parts.map(p => Math.max(1, Number(p.itemCount) || 1))
+        : [items.length];
+      const totalItems = partCounts.reduce((acc, c) => acc + c, 0);
+      return {
+        rollDigits,
+        partCounts,
+        totalItems,
+        partsCount: partCounts.length
+      };
+    }
+
+    function encodeSheetFingerprintCode(sig) {
+      // Encodes rollDigits (4 bits), partsCount (4 bits), totalItems (8 bits), and partCounts checksum (8 bits) into 24-bit signature
+      const rd = Math.min(15, Math.max(1, Number(sig.rollDigits) || 5));
+      const pc = Math.min(15, Math.max(1, Number(sig.partsCount) || 1));
+      const ti = Math.min(255, Math.max(1, Number(sig.totalItems) || 30));
+      let chk = (rd * 17 + pc * 31 + ti * 7) & 255;
+      (sig.partCounts || []).forEach((cnt, idx) => {
+        chk = (chk ^ ((cnt * (idx + 3)) & 255)) & 255;
+      });
+      return ((rd & 0x0f) << 20) | ((pc & 0x0f) << 16) | ((ti & 0xff) << 8) | (chk & 0xff);
+    }
+
+    function decodeSheetFingerprintCode(code24) {
+      const rollDigits = (code24 >> 20) & 0x0f;
+      const partsCount = (code24 >> 16) & 0x0f;
+      const totalItems = (code24 >> 8) & 0xff;
+      const checksum = code24 & 0xff;
+      return { rollDigits, partsCount, totalItems, checksum };
+    }
+
+    function renderBarcodeCellsHtml(code24, cellSizePx = 6) {
+      let cells = "";
+      for (let bit = 23; bit >= 0; bit--) {
+        const isOne = ((code24 >> bit) & 1) === 1;
+        cells += `<span style="display:inline-block;width:${cellSizePx}px;height:${cellSizePx}px;background:${isOne ? "#000000" : "#ffffff"};border:0.6px solid #000000;"></span>`;
+      }
+      return cells;
+    }
+
     function renderPrintableSheet() {
       const sheet = document.getElementById("printableSheet");
       if (!sheet) return;
@@ -2722,6 +2791,9 @@
       const total = items.length;
       const sizing = computeA4SheetSizing(items, rollDigits);
       const columns = sizing.columns;
+      const layoutSig = getSheetLayoutSignature(ex);
+      const fpCode = encodeSheetFingerprintCode(layoutSig);
+      const partSummaryText = layoutSig.partCounts.join("-");
 
       let rollColsHtml = "";
       for (let c = 0; c < rollDigits; c++) {
@@ -2747,7 +2819,10 @@
                 ${escapeHtml(ex.title || "EXAMINATION ANSWER SHEET")}
               </div>
               <div style="font-size:10.5px;font-weight:700;margin-top:2px;">
-                Section: ${escapeHtml(ex.section || "________________")} &nbsp;|&nbsp; Total Items: ${total} &nbsp;|&nbsp; Roll Digits: ${rollDigits}
+                Section: ${escapeHtml(ex.section || "________________")} &nbsp;|&nbsp; Total Items: ${total} (${escapeHtml(partSummaryText)}) &nbsp;|&nbsp; Roll Digits: ${rollDigits}
+              </div>
+              <div style="display:inline-flex;align-items:center;gap:1px;margin-top:3px;padding:1px;border:1px solid #000;background:#fff;" title="Layout Verification Code">
+                ${renderBarcodeCellsHtml(fpCode, 6)}
               </div>
             </div>
             <div class="fiducial-corner"></div>
@@ -2835,6 +2910,8 @@
       const items = expandExamItems(ex);
       const rollDigits = getActiveRollDigits();
       const sizing = computeA4SheetSizing(items, rollDigits);
+      const layoutSig = getSheetLayoutSignature(ex);
+      const fpCode = encodeSheetFingerprintCode(layoutSig);
       const scaleRatio = 1240 / 794; // Map 96dpi A4 layout cleanly to 1240x1754 high-res export (0.5in margin = 75px at 150dpi)
       const marginPx = 75;
 
@@ -2855,9 +2932,25 @@
 
       ctx.font = "bold 26px Arial";
       ctx.textAlign = "center";
-      ctx.fillText((ex.title || "EXAMINATION ANSWER SHEET").toUpperCase(), canvas.width / 2, marginPx + 26);
-      ctx.font = "bold 17px Arial";
-      ctx.fillText(`Section: ${ex.section || "________"}   |   Total Items: ${items.length}   |   Roll Digits: ${rollDigits}`, canvas.width / 2, marginPx + 54);
+      ctx.fillText((ex.title || "EXAMINATION ANSWER SHEET").toUpperCase(), canvas.width / 2, marginPx + 24);
+      ctx.font = "bold 16px Arial";
+      ctx.fillText(`Section: ${ex.section || "________"}   |   Total Items: ${items.length} (${layoutSig.partCounts.join("-")})   |   Roll Digits: ${rollDigits}`, canvas.width / 2, marginPx + 46);
+
+      // Draw 24-bit optical layout fingerprint strip centered below subtitle for automatic sheet validation
+      const cellW = 10;
+      const stripTotalW = 24 * cellW;
+      const stripStartX = Math.round((canvas.width - stripTotalW) / 2);
+      const stripY = marginPx + 54;
+      ctx.strokeStyle = "#000000";
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(stripStartX - 2, stripY - 2, stripTotalW + 4, cellW + 4);
+      for (let bit = 23; bit >= 0; bit--) {
+        const idx = 23 - bit;
+        const isOne = ((fpCode >> bit) & 1) === 1;
+        ctx.fillStyle = isOne ? "#000000" : "#ffffff";
+        ctx.fillRect(stripStartX + idx * cellW, stripY, cellW, cellW);
+      }
+      ctx.fillStyle = "#000000";
 
       const boxTop = marginPx + 74;
       const boxHeight = 205;
@@ -3132,6 +3225,74 @@
       gradeCanvasImage(canvas, isManualTrigger);
     }
 
+    function showSheetMismatchBanner(reasonText) {
+      const banner = document.getElementById("sheetMismatchBanner");
+      const msgEl = document.getElementById("sheetMismatchMessage");
+      if (msgEl) msgEl.textContent = reasonText;
+      if (banner) banner.classList.remove("hidden");
+    }
+
+    function dismissSheetMismatchBanner() {
+      document.getElementById("sheetMismatchBanner")?.classList.add("hidden");
+    }
+
+    function validateScannedSheetStructure(sampleDarknessFn, w, h, expectedSig) {
+      const marginPx = 48;
+      const expectedCode24 = encodeSheetFingerprintCode(expectedSig);
+
+      // 1. Read the 24-bit optical layout fingerprint strip located centered below the header subtitle
+      const cellW = (10 / 1240) * w; // ~6.4px on 794px width
+      const stripTotalW = 24 * cellW;
+      const stripStartX = (w - stripTotalW) / 2;
+      const stripY = ((75 + 54) / 1754) * h + cellW * 0.5;
+
+      let detectedCode24 = 0;
+      let contrastEdges = 0;
+      let prevBit = -1;
+      for (let bit = 23; bit >= 0; bit--) {
+        const idx = 23 - bit;
+        const cx = stripStartX + (idx + 0.5) * cellW;
+        const dark = sampleDarknessFn(cx, stripY, Math.max(1.5, cellW * 0.28));
+        const bitVal = dark > 0.42 ? 1 : 0;
+        if (prevBit !== -1 && bitVal !== prevBit) contrastEdges++;
+        prevBit = bitVal;
+        detectedCode24 = (detectedCode24 << 1) | bitVal;
+      }
+
+      // If the optical layout fingerprint strip is clearly readable (has contrast transitions)
+      if (contrastEdges >= 2) {
+        if (detectedCode24 !== expectedCode24) {
+          const decoded = decodeSheetFingerprintCode(detectedCode24);
+          return {
+            valid: false,
+            reason: `Printed OMR sheet layout does not match the active exam. Sheet layout encodes Roll Digits: ${decoded.rollDigits}, Parts: ${decoded.partsCount}, Total Items: ${decoded.totalItems} — expected Roll Digits: ${expectedSig.rollDigits}, Parts: ${expectedSig.partsCount} (${expectedSig.partCounts.join("-")}), Total Items: ${expectedSig.totalItems}.`
+          };
+        }
+        return { valid: true };
+      }
+
+      // 2. Fallback structural verification for sheets without a readable optical strip:
+      // Verify the printed Roll Number column count matches expectedSig.rollDigits exactly
+      const rollBoxY = marginPx + 66;
+      const rollColStep = 17;
+      let detectedRollCols = 0;
+      for (let c = 0; c < 8; c++) {
+        const cx = w - marginPx - 12 - c * rollColStep - 10;
+        const boxDark = sampleDarknessFn(cx, rollBoxY, 4.5);
+        if (boxDark > 0.14) detectedRollCols++;
+        else break;
+      }
+
+      if (detectedRollCols >= 2 && detectedRollCols !== expectedSig.rollDigits) {
+        return {
+          valid: false,
+          reason: `Roll number columns on OMR sheet (${detectedRollCols} digits) do not match the exam setting (${expectedSig.rollDigits} digits).`
+        };
+      }
+
+      return { valid: true };
+    }
+
     function gradeCanvasImage(canvas, isManualTrigger) {
       if (!canvas) return;
       const ctx = canvas.getContext("2d");
@@ -3187,7 +3348,23 @@
         return;
       }
 
+      // Mandatory Pre-Scan Layout Validation:
+      // Do NOT scan the OMR sheet if it differs in Roll Digits, Items per Part, or Total Number of Items
       const ex = state.currentExam;
+      const expectedSig = getSheetLayoutSignature(ex);
+      const validation = validateScannedSheetStructure(sampleDarkness, w, h, expectedSig);
+      if (!validation.valid) {
+        if (alignBadge) alignBadge.textContent = "Layout Mismatch";
+        showSheetMismatchBanner(validation.reason);
+        if (isManualTrigger) {
+          showToast("Scan blocked: OMR sheet layout does not match the active exam.");
+        }
+        return;
+      }
+
+      dismissSheetMismatchBanner();
+      cancelAndRetakeDuplicateScan(false);
+
       const items = expandExamItems(ex);
       const rollDigits = getActiveRollDigits();
       const sizing = computeA4SheetSizing(items, rollDigits);
@@ -3316,6 +3493,9 @@
     function clearCurrentScanPreview() {
       state.liveScanAnswers = {};
       state.liveScanRoll = "";
+      state.pendingOverwriteScanRecord = null;
+      document.getElementById("duplicateRollConfirmBox")?.classList.add("hidden");
+      dismissSheetMismatchBanner();
       const rollInput = document.getElementById("scanRollInput");
       if (rollInput) rollInput.value = "";
       const stuSel = document.getElementById("scanStudentSelect");
@@ -3404,6 +3584,45 @@
       }).join("");
     }
 
+    function commitScanRecord(scanRecord) {
+      const existingIdx = state.scans.findIndex(s => s.examId === scanRecord.examId && s.roll === scanRecord.roll);
+      if (existingIdx >= 0) state.scans[existingIdx] = scanRecord;
+      else state.scans.push(scanRecord);
+
+      state.pendingOverwriteScanRecord = null;
+      document.getElementById("duplicateRollConfirmBox")?.classList.add("hidden");
+
+      saveLocalWorkspace(true);
+      if (!isOfflineSession() && state.user && window.__mbCloud && window.__mbCloud.ready && typeof window.saveScanRecordToCloud === "function") {
+        window.saveScanRecordToCloud(scanRecord, state.user.scope);
+      }
+
+      renderAll();
+      showToast(`Saved score for ${scanRecord.studentName} (${scanRecord.score}/${scanRecord.totalItems} · ${scanRecord.percentage}%) and synced.`);
+    }
+
+    function confirmOverwriteDuplicateScan() {
+      if (!state.pendingOverwriteScanRecord) return;
+      commitScanRecord(state.pendingOverwriteScanRecord);
+    }
+
+    function cancelAndRetakeDuplicateScan(resetAndRestart = true) {
+      state.pendingOverwriteScanRecord = null;
+      document.getElementById("duplicateRollConfirmBox")?.classList.add("hidden");
+      if (!resetAndRestart) return;
+
+      clearCurrentScanPreview();
+      const canvas = document.getElementById("scanCanvas");
+      if (canvas) {
+        const ctx = canvas.getContext("2d");
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+      }
+      showToast("Previous scan discarded. Ready to retake OMR sheet.");
+      if (!state.cameraStream) {
+        toggleAutoScanCamera();
+      }
+    }
+
     function saveManualOrScannedResult() {
       const ex = state.currentExam;
       const digits = getActiveRollDigits();
@@ -3432,17 +3651,23 @@
         timestamp: new Date().toISOString()
       };
 
-      const existingIdx = state.scans.findIndex(s => s.examId === ex.id && s.roll === roll);
-      if (existingIdx >= 0) state.scans[existingIdx] = scanRecord;
-      else state.scans.push(scanRecord);
-
-      saveLocalWorkspace(true);
-      if (!isOfflineSession() && state.user && window.__mbCloud && window.__mbCloud.ready && typeof window.saveScanRecordToCloud === "function") {
-        window.saveScanRecordToCloud(scanRecord, state.user.scope);
+      // Auto-detect if there is already saved score/answer data for this specific Roll Number on the active exam
+      const existingScan = state.scans.find(s => s.examId === ex.id && s.roll === roll);
+      if (existingScan) {
+        state.pendingOverwriteScanRecord = scanRecord;
+        const box = document.getElementById("duplicateRollConfirmBox");
+        const msgEl = document.getElementById("duplicateRollMessage");
+        if (msgEl) {
+          msgEl.textContent = `Roll #${roll} (${existingScan.studentName}) already has a saved score of ${existingScan.score}/${existingScan.totalItems} (${existingScan.percentage}%). Overwrite with the new scan (${scanRecord.score}/${scanRecord.totalItems}), or cancel and retake?`;
+        }
+        if (box) {
+          box.classList.remove("hidden");
+          box.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        }
+        return;
       }
 
-      renderAll();
-      showToast(`Saved score for ${studentName} (${stats.correct}/${stats.total} · ${stats.percentage}%) and synced.`);
+      commitScanRecord(scanRecord);
     }
 
     function downloadCurrentAnnotatedScanImage() {
