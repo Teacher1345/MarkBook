@@ -53,6 +53,7 @@
             ...existing,
             name: accountObj.name || existing.name,
             school: accountObj.school || existing.school || "",
+            password: accountObj.password || existing.password || "",
             updatedAt: new Date().toISOString()
           };
           await setDoc(ref, merged, { merge: true });
@@ -78,14 +79,20 @@
     window.lookupRemoteAccount = async function (rawIdentifier) {
       try {
         if (!window.__mbCloud.ready || !window.__mbCloud.db || !rawIdentifier) return null;
-        const norm = String(rawIdentifier).trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
+        const rawTrim = String(rawIdentifier).trim().toLowerCase();
+        const norm = rawTrim.replace(/[^a-z0-9@._-]/g, "_");
+        const canonicalEmail = rawTrim.includes("@") ? rawTrim : rawTrim.replace(/\s+/g, ".") + "@markbook.local";
+        const canonicalScope = canonicalEmail.replace(/[^a-z0-9@._-]/g, "_");
         const appId = getAppId();
-        // Direct match on scope
-        const directRef = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_accounts", norm);
-        const directSnap = await getDoc(directRef);
-        if (directSnap.exists()) return directSnap.data();
 
-        // Fallback: check all accounts for matching username or email prefix
+        // 1. Direct match on canonical email scope or raw scope
+        for (const candidateScope of [canonicalScope, norm]) {
+          const directRef = doc(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_accounts", candidateScope);
+          const directSnap = await getDoc(directRef);
+          if (directSnap.exists()) return directSnap.data();
+        }
+
+        // 2. Check all accounts for matching username, email, or email prefix
         const colRef = collection(window.__mbCloud.db, "artifacts", appId, "public", "data", "markbook_accounts");
         const qs = await getDocs(colRef);
         let found = null;
@@ -94,7 +101,7 @@
           const dName = String(data.name || "").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
           const dEmail = String(data.email || "").trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
           const dPrefix = String(data.email || "").split("@")[0].trim().toLowerCase().replace(/[^a-z0-9@._-]/g, "_");
-          if (dName === norm || dEmail === norm || dPrefix === norm) {
+          if (dName === norm || dEmail === norm || dEmail === canonicalScope || dPrefix === norm) {
             found = data;
           }
         });
@@ -418,9 +425,12 @@
             Offline Preview Mode
           </button>
         </div>
-      </div>
 
-      <div class="text-center text-[11px] text-slate-400 pt-1">Developed by PVNJ</div>
+        <div class="rounded-xl bg-slate-50 border border-slate-200 px-3 py-2 text-[11px] text-slate-600 flex items-center justify-between gap-2">
+          <span>Cloud Account Sync:</span>
+          <span id="authCloudStatusBadge" class="font-bold text-blue-900">Connecting...</span>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -429,49 +439,29 @@
     <!-- TOP HEADER -->
     <header class="bg-blue-950 text-white shadow-md sticky top-0 z-30">
       <div class="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-2">
-        <div class="flex items-center gap-2.5">
-          <div class="w-9 h-9 rounded-lg bg-amber-400 text-blue-950 font-black flex items-center justify-center text-sm shadow">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-amber-400 text-blue-950 font-black text-base flex items-center justify-center shrink-0 shadow">
             MB
           </div>
-          <div>
-            <div class="flex flex-wrap items-center gap-1.5">
-              <span class="font-extrabold tracking-tight text-base">MarkBook</span>
-              <span id="deviceBadge" class="text-[11px] px-2 py-0.5 rounded-full bg-blue-900 text-amber-300 font-semibold">
-                Auto Detect
-              </span>
-              <span id="offlineModeBadge" class="hidden text-[11px] px-2 py-0.5 rounded-full bg-amber-400 text-blue-950 font-extrabold">
-                Offline Preview
-              </span>
+          <div class="min-w-0">
+            <div class="flex items-center gap-2">
+              <span class="font-black text-base tracking-tight text-white">MarkBook</span>
+              <span id="offlineModeBadge" class="hidden px-2 py-0.5 rounded-full bg-amber-400/20 text-amber-300 text-[10px] font-extrabold uppercase">Offline Preview</span>
+              <span id="syncIndicator" class="px-2 py-0.5 rounded-full bg-blue-900 text-emerald-300 text-[10px] font-extrabold">Cloud Live</span>
             </div>
-            <div id="userIdentityLabel" class="text-[11px] text-blue-200 truncate max-w-[240px] sm:max-w-md">
-              Not signed in
-            </div>
+            <div id="userIdentityLabel" class="text-[11px] text-blue-200 truncate">Teacher Workspace</div>
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
-          <!-- Device View Switcher -->
-          <div class="flex items-center bg-blue-900 rounded-lg p-0.5 text-xs">
-            <span class="px-2 text-blue-200 font-semibold hidden sm:inline">View:</span>
-            <select id="deviceViewSelect" onchange="setDeviceViewMode(this.value)" class="bg-blue-950 text-white font-semibold rounded-md px-2 py-1 text-xs outline-none cursor-pointer">
-              <option value="auto">Auto</option>
-              <option value="windows">Windows</option>
-              <option value="android">Android</option>
-              <option value="ios">iOS</option>
-            </select>
-          </div>
-
-          <!-- Auto-Sync Status & Manual Sync -->
-          <button type="button" id="syncNowBtn" onclick="performFullCloudSync(true)" class="px-2.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center gap-1.5 transition">
-            <span>Sync Now</span>
-            <span id="syncIndicator" class="text-[10px] px-1.5 py-0.5 rounded bg-emerald-800/80">Connecting...</span>
+        <div class="flex flex-wrap items-center gap-1.5 text-xs">
+          <span id="deviceBadge" class="hidden sm:inline-block px-2 py-1 rounded-lg bg-blue-900 text-blue-200 text-[10px] font-bold">WINDOWS</span>
+          <button type="button" onclick="performFullCloudSync(true)" class="px-2.5 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-amber-300 font-bold transition">
+            Sync Now
           </button>
-
-          <button type="button" onclick="toggleTeacherProfileDrawer()" class="px-2.5 py-1.5 rounded-lg bg-blue-800 hover:bg-blue-700 text-amber-200 text-xs font-bold transition">
+          <button type="button" onclick="toggleTeacherProfileDrawer()" class="px-2.5 py-1.5 rounded-lg bg-blue-900 hover:bg-blue-800 text-white font-bold transition">
             Profile
           </button>
-
-          <button type="button" onclick="signOutUser()" class="px-2.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white text-xs font-bold transition">
+          <button type="button" onclick="signOutUser()" class="px-2.5 py-1.5 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold transition">
             Sign Out
           </button>
         </div>
@@ -1882,49 +1872,192 @@
     function exportOmrSheetHtml() {
       const sheet = document.getElementById("printableSheet");
       if (!sheet) return;
-      const htmlDoc = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtml(state.currentExam.title || "OMR Sheet")}</title></head><body style="margin:0;padding:12px;">${sheet.innerHTML}</body></html>`;
-      const blob = new Blob([htmlDoc], { type: "text/html;charset=utf-8" });
+      const docHtml = `<!DOCTYPE html><html><head><meta charset="UTF-8"><title>${escapeHtml(state.currentExam.title || "OMR Sheet")}</title><style>.fiducial-corner{width:5mm;height:5mm;background:#000;}.omr-bubble{display:inline-flex;align-items:center;justify-content:center;border:1.8px solid #000;border-radius:9999px;font-weight:800;}@page{size:A4 portrait;margin:5mm;}</style></head><body style="margin:0;padding:5mm;">${sheet.innerHTML}</body></html>`;
+      const blob = new Blob([docHtml], { type: "text/html;charset=utf-8" });
       const a = document.createElement("a");
       a.href = URL.createObjectURL(blob);
       a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.html`;
       a.click();
     }
 
-    function exportOmrSheetImage(format = "png") {
+    function exportOmrSheetImage(fmt = "png") {
       drawAnnotatedSheetToCanvas();
       const canvas = document.getElementById("scanCanvas");
-      const mime = format === "jpeg" ? "image/jpeg" : "image/png";
+      if (!canvas) return;
+      const mime = fmt === "jpeg" ? "image/jpeg" : "image/png";
       const a = document.createElement("a");
       a.href = canvas.toDataURL(mime, 0.95);
-      a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.${format}`;
+      a.download = `${(state.currentExam.title || "OMR_Sheet").replace(/\s+/g, "_")}.${fmt}`;
       a.click();
     }
 
-    // =========================================================================
-    // SCANNER CONTEXT & ROLL MATCHING
-    // =========================================================================
     function renderScannerContext() {
+      const sec = state.currentExam.section || state.activeSection || "";
+      const rollDigits = getExamRollDigits();
       const titleEl = document.getElementById("scannerHeaderExamTitle");
       const secEl = document.getElementById("scannerHeaderSectionName");
       const rollHdr = document.getElementById("scannerRollHeaderLabel");
-      const rollInpLbl = document.getElementById("scanRollInputLabel");
+      const rollLbl = document.getElementById("scanRollInputLabel");
       const rollInp = document.getElementById("scanRollInput");
       const stuSel = document.getElementById("scanStudentSelect");
 
-      const digits = getExamRollDigits();
-      const sec = state.currentExam.section || state.activeSection || "";
       if (titleEl) titleEl.textContent = state.currentExam.title || "Untitled Exam";
-      if (secEl) secEl.textContent = sec ? sec.toUpperCase() : "NO SECTION";
-      if (rollHdr) rollHdr.textContent = `Detected Learner & ${digits}-Digit Roll`;
-      if (rollInpLbl) rollInpLbl.textContent = `Detected Roll No. (${digits} digits)`;
-      if (rollInp) rollInp.maxLength = digits;
+      if (secEl) secEl.textContent = sec || "NO SECTION";
+      if (rollHdr) rollHdr.textContent = `Detected Learner & ${rollDigits}-Digit Roll`;
+      if (rollLbl) rollLbl.textContent = `Detected Roll No. (${rollDigits} digits)`;
+      if (rollInp) rollInp.maxLength = rollDigits;
 
       if (stuSel) {
         const roster = (sec && state.rosters[sec]) ? state.rosters[sec] : [];
-        stuSel.innerHTML = `<option value="">-- Select or Auto-Match --</option>` +
-          roster.map(st => `<option value="${escapeHtml(st.roll)}">${escapeHtml(st.roll)} — ${escapeHtml(st.name)}</option>`).join("");
-        if (state.currentScanPreview.detectedRoll) {
-          stuSel.value = state.currentScanPreview.detectedRoll;
+        const prev = stuSel.value;
+        stuSel.innerHTML = `<option value="">-- Match Roster Learner --</option>` +
+          roster.map(st => `<option value="${escapeHtml(st.roll)}">${escapeHtml(formatRollForExam(st.roll))} · ${escapeHtml(st.name)}</option>`).join("");
+        if (prev) stuSel.value = prev;
+      }
+    }
+
+    // =========================================================================
+    // AUTHENTICATION & ACCOUNT PERSISTENCE
+    // =========================================================================
+    function getKnownAccounts() {
+      try {
+        const parsed = JSON.parse(safeGetItem(ACCOUNTS_KEY) || "[]");
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveKnownAccount(account) {
+      if (!account || !account.email) return;
+      const list = getKnownAccounts();
+      const scope = normalizeScope(account.scope || account.email);
+      const idx = list.findIndex(a => normalizeScope(a.scope || a.email) === scope);
+      const record = {
+        email: account.email,
+        name: account.name || account.email.split("@")[0],
+        school: account.school || "",
+        password: account.password || "",
+        provider: "password",
+        scope
+      };
+      if (idx >= 0) {
+        list[idx] = { ...list[idx], ...record };
+      } else {
+        list.unshift(record);
+      }
+      safeSetItem(ACCOUNTS_KEY, JSON.stringify(list.slice(0, 8)));
+      renderSavedDeviceAccounts();
+    }
+
+    function renderSavedDeviceAccounts() {
+      const box = document.getElementById("savedAccountsBox");
+      const listEl = document.getElementById("savedAccountsList");
+      if (!box || !listEl) return;
+      const accounts = getKnownAccounts();
+      if (!accounts.length) {
+        box.classList.add("hidden");
+        return;
+      }
+      box.classList.remove("hidden");
+      listEl.innerHTML = accounts.map((acc, idx) => `
+        <button type="button" onclick="signInWithSavedAccount(${idx})"
+          class="w-full flex items-center justify-between px-3 py-2 rounded-lg bg-white hover:bg-blue-100 border border-blue-200 text-left transition">
+          <div class="min-w-0">
+            <div class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(acc.name)}</div>
+            <div class="text-[11px] text-slate-500 truncate">${escapeHtml(acc.email)}${acc.school ? " · " + escapeHtml(acc.school) : ""}</div>
+          </div>
+          <span class="text-[11px] font-extrabold text-blue-900 shrink-0">Tap to Enter →</span>
+        </button>
+      `).join("");
+    }
+
+    function signInWithSavedAccount(idx) {
+      const acc = getKnownAccounts()[idx];
+      if (!acc) return;
+      activateSession(acc);
+    }
+
+    function showAuthInlineMessage(msg) {
+      const el = document.getElementById("authInlineError");
+      if (!el) return;
+      if (!msg) {
+        el.classList.add("hidden");
+        el.textContent = "";
+      } else {
+        el.textContent = msg;
+        el.classList.remove("hidden");
+      }
+    }
+
+    function toggleAuthMode() {
+      state.authMode = state.authMode === "login" ? "register" : "login";
+      const wrap = document.getElementById("nameFieldWrap");
+      const submitBtn = document.getElementById("authSubmitBtn");
+      const toggleBtn = document.getElementById("toggleAuthModeBtn");
+      if (state.authMode === "register") {
+        if (wrap) wrap.classList.remove("hidden");
+        if (submitBtn) submitBtn.textContent = "Create Account & Enter";
+        if (toggleBtn) toggleBtn.textContent = "Already have an account? Sign In";
+      } else {
+        if (wrap) wrap.classList.add("hidden");
+        if (submitBtn) submitBtn.textContent = "Sign In to Workspace";
+        if (toggleBtn) toggleBtn.textContent = "Need an account? Register";
+      }
+      showAuthInlineMessage("");
+    }
+
+    async function handleEmailAuth(event) {
+      event.preventDefault();
+      const rawId = String(document.getElementById("authEmail").value || "").trim();
+      const password = String(document.getElementById("authPassword").value || "").trim();
+      const rawName = String(document.getElementById("authName").value || "").trim();
+      const rawSchool = String(document.getElementById("authSchool").value || "").trim();
+      if (!rawId) return;
+
+      const submitBtn = document.getElementById("authSubmitBtn");
+      const prevBtnText = submitBtn ? submitBtn.textContent : "Sign In to Workspace";
+      if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.textContent = "Connecting to Cloud Account...";
+      }
+
+      try {
+        const accounts = getKnownAccounts();
+        let matched = accounts.find(a =>
+          normalizeScope(a.email) === normalizeScope(rawId) ||
+          normalizeScope(a.name) === normalizeScope(rawId)
+        );
+
+        // Lookup account in cloud directory so signing in from a brand-new device resolves the exact same account & scope
+        if (!matched && typeof window.lookupRemoteAccount === "function") {
+          const remoteAcc = await window.lookupRemoteAccount(rawId);
+          if (remoteAcc) {
+            matched = remoteAcc;
+          }
+        }
+
+        if (state.authMode === "login" && matched && matched.password && matched.password !== password) {
+          showAuthInlineMessage("Incorrect password for this account.");
+          return;
+        }
+
+        const email = matched ? matched.email : (rawId.includes("@") ? rawId.toLowerCase() : rawId.toLowerCase().replace(/\s+/g, ".") + "@markbook.local");
+        const resolvedScope = matched && matched.scope ? matched.scope : normalizeScope(email);
+        const userObj = {
+          email,
+          name: rawName || (matched && matched.name) || rawId.split("@")[0],
+          school: rawSchool || (matched && matched.school) || "",
+          password: password || (matched && matched.password) || "",
+          provider: "password",
+          scope: resolvedScope
+        };
+        saveKnownAccount(userObj);
+        activateSession(userObj);
+      } finally {
+        if (submitBtn) {
+          submitBtn.disabled = false;
+          submitBtn.textContent = prevBtnText;
         }
       }
     }
@@ -2491,38 +2624,6 @@
       showAuthInlineMessage("");
     }
 
-    function handleEmailAuth(event) {
-      event.preventDefault();
-      const rawId = String(document.getElementById("authEmail").value || "").trim();
-      const password = String(document.getElementById("authPassword").value || "").trim();
-      const rawName = String(document.getElementById("authName").value || "").trim();
-      const rawSchool = String(document.getElementById("authSchool").value || "").trim();
-      if (!rawId) return;
-
-      const accounts = getKnownAccounts();
-      const matched = accounts.find(a =>
-        normalizeScope(a.email) === normalizeScope(rawId) ||
-        normalizeScope(a.name) === normalizeScope(rawId)
-      );
-
-      if (state.authMode === "login" && matched && matched.password && matched.password !== password) {
-        showAuthInlineMessage("Incorrect password for this account.");
-        return;
-      }
-
-      const email = matched ? matched.email : (rawId.includes("@") ? rawId : rawId.toLowerCase().replace(/\s+/g, ".") + "@markbook.local");
-      const userObj = {
-        email,
-        name: rawName || (matched && matched.name) || rawId.split("@")[0],
-        school: rawSchool || (matched && matched.school) || "",
-        password: password || (matched && matched.password) || "",
-        provider: "password",
-        scope: normalizeScope(email)
-      };
-      saveKnownAccount(userObj);
-      activateSession(userObj);
-    }
-
     function enterOfflinePreview() {
       const offlineUser = {
         email: "offline@markbook.local",
@@ -2541,8 +2642,10 @@
       };
       safeSetItem(ACTIVE_SESSION_KEY, JSON.stringify(state.user));
 
-      document.getElementById("authScreen").classList.add("hidden");
-      document.getElementById("appShell").classList.remove("hidden");
+      const authEl = document.getElementById("authScreen");
+      const shellEl = document.getElementById("appShell");
+      if (authEl) authEl.classList.add("hidden");
+      if (shellEl) shellEl.classList.remove("hidden");
 
       const idLabel = document.getElementById("userIdentityLabel");
       if (idLabel) {
@@ -3523,6 +3626,31 @@
     window.addEventListener("DOMContentLoaded", () => {
       setDeviceViewMode("auto");
       renderSavedDeviceAccounts();
+
+      const updateCloudAuthBadge = () => {
+        const badge = document.getElementById("authCloudStatusBadge");
+        if (!badge) return;
+        if (!navigator.onLine) {
+          badge.textContent = "Offline (Local Mode)";
+          badge.className = "font-bold text-amber-700";
+        } else if (window.__mbCloud && window.__mbCloud.ready) {
+          badge.textContent = "Online · Ready to Sync";
+          badge.className = "font-bold text-emerald-700";
+        } else {
+          badge.textContent = "Connected · Ready";
+          badge.className = "font-bold text-blue-900";
+        }
+      };
+      updateCloudAuthBadge();
+      window.addEventListener("online", () => {
+        updateCloudAuthBadge();
+        if (state.user && !isOfflineSession()) {
+          performFullCloudSync(false);
+          showToast("Internet reconnected — syncing all data across devices.");
+        }
+      });
+      window.addEventListener("offline", updateCloudAuthBadge);
+      setInterval(updateCloudAuthBadge, 3000);
 
       try {
         const savedSession = JSON.parse(safeGetItem(ACTIVE_SESSION_KEY) || "null");
